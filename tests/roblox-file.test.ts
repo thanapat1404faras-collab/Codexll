@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import fs from "node:fs";
 import test from "node:test";
-import { zstdCompressSync } from "node:zlib";
+import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
+import { decompress } from "fzstd";
 import { readBinary, readXml } from "rbx-dom";
 import { parseBinaryPlace, readBinaryChunks } from "../src/lib/robloxBinary.ts";
 import { detectRobloxFormat, mergeRobloxFile, parseRobloxFile } from "../src/lib/robloxFile.ts";
@@ -296,4 +299,71 @@ test("reads Zstd-compressed rbxl chunks and merges without rewriting original pa
 
 test("rejects files that are not Roblox maps", () => {
   assert.throws(() => parseRobloxFile(new TextEncoder().encode("not a map"), "notes.txt"), /unsupported_map/);
+});
+
+test("reads the user's real Studio rbxl, including every Zstd chunk", () => {
+  const bytes = new Uint8Array(fs.readFileSync(new URL("./fixtures/user-real-studio.rbxl", import.meta.url)));
+  assert.equal(bytes.byteLength, 90528);
+  assert.equal(createHash("sha256").update(bytes).digest("hex"), "396f1a5898e6c4e6455168bd64014320f5f091bf779f56246347e2e8e09ad422");
+
+  const chunks = readBinaryChunks(bytes);
+  assert.equal(chunks.classCount, 85);
+  assert.equal(chunks.instCount, 88);
+  assert.equal(chunks.chunks.filter((chunk) => chunk.zstd).length, 1640);
+  assert.ok(chunks.chunks.filter((chunk) => chunk.zstd).every((chunk) => chunk.data.byteOffset === 0));
+
+  let native = 0;
+  let fallback = 0;
+  for (const chunk of chunks.chunks) {
+    if (!chunk.zstd) continue;
+    const fromNode = zstdDecompressSync(chunk.raw);
+    const fromFzstd = decompress(chunk.raw);
+    assert.equal(fromFzstd.byteOffset, 12);
+    assert.equal(fromNode.length, chunk.data.length);
+    assert.equal(fromFzstd.length, chunk.data.length);
+    assert.deepEqual(new Uint8Array(fromNode), chunk.data);
+    assert.deepEqual(new Uint8Array(fromFzstd), chunk.data);
+    native += 1;
+    fallback += 1;
+  }
+  assert.equal(native, 1640);
+  assert.equal(fallback, 1640);
+
+  const shifted = new Uint8Array(bytes.byteLength + 12);
+  shifted.set(bytes, 12);
+  const view = shifted.subarray(12);
+  assert.equal(view.byteOffset, 12);
+  const parsed = parseBinaryPlace(view, "user-real-studio.rbxl");
+  assert.equal(parsed.classCount, 85);
+  assert.equal(parsed.instCount, 88);
+  assert.equal(parsed.instances.length, 88);
+  for (const className of ["Workspace", "Part", "SpawnLocation", "Terrain"]) {
+    assert.ok(parsed.instances.some((inst) => inst.className === className), className);
+  }
+  assert.ok(parsed.instances.some((inst) => inst.name === "Baseplate"));
+
+  const file = parseRobloxFile(view, "user-real-studio.rbxl");
+  assert.equal(file.format, "binary");
+  assert.equal(file.kind, "place");
+
+  const saved = mergeRobloxFile(view, "user-real-studio.rbxl", artifacts(), "เมืองอนาคต");
+  const original = readBinaryChunks(bytes);
+  const merged = readBinaryChunks(saved.bytes);
+  for (const chunk of original.chunks) {
+    if (chunk.name === "PRNT" || chunk.name === "END") continue;
+    assert.ok(
+      merged.chunks.some((next) => next.name === chunk.name && Buffer.from(next.bytes).equals(Buffer.from(chunk.bytes))),
+      `original ${chunk.name} chunk was rewritten`,
+    );
+  }
+  const reopened = parseBinaryPlace(saved.bytes, saved.fileName);
+  const workspace = reopened.instances.find((inst) => inst.className === "Workspace");
+  assert.ok(workspace);
+  for (const folder of ["AI_Generated_Map", "AI_VFX", "AI_Scripts", "AI_Animations", "AI_Blender_Models"]) {
+    const inst = reopened.instances.find((item) => item.name === folder);
+    assert.ok(inst, folder);
+    if (folder !== "AI_Scripts") assert.equal(inst?.parent, workspace?.referent);
+  }
+  assert.ok(reopened.instances.some((inst) => inst.name === "Baseplate"));
+  assert.ok(reopened.instances.some((inst) => inst.name === "AI_Pad"));
 });

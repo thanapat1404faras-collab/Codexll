@@ -663,13 +663,20 @@ export default function StudioApp() {
         `เชื่อมต่อไฟล์แมพ ${file.name} เรียบร้อยแล้วค่ะ พร้อมสร้างแมพได้เลย`,
         `Linked map file ${file.name}. Ready to build.`,
       );
-    } catch {
+    } catch (error) {
       sourceFileRef.current = null;
       fileHandleRef.current = null;
       setCanOverwrite(false);
       setUploadedMap(null);
-      setUploadNote(t(lang, "อ่านไฟล์แมพไม่สำเร็จ ใช้ไฟล์ .rbxl .rbxlx .rbxm หรือ .rbxmx", "Could not read the map. Use a .rbxl, .rbxlx, .rbxm, or .rbxmx file."));
-      return t(lang, "อ่านไฟล์แมพไม่สำเร็จค่ะ", "I could not read that map file.");
+      const detail = error instanceof Error && error.message ? error.message : "parse_failed";
+      setUploadNote(
+        t(
+          lang,
+          `อ่านไฟล์แมพไม่สำเร็จ (${detail}) ใช้ไฟล์ .rbxl .rbxlx .rbxm หรือ .rbxmx`,
+          `Could not read the map (${detail}). Use a .rbxl, .rbxlx, .rbxm, or .rbxmx file.`,
+        ),
+      );
+      return t(lang, `อ่านไฟล์แมพไม่สำเร็จค่ะ (${detail})`, `I could not read that map file (${detail}).`);
     }
   }
 

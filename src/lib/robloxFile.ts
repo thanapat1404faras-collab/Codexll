@@ -39,12 +39,20 @@ export function detectRobloxFormat(bytes: Uint8Array): RobloxFileFormat | null {
   return null;
 }
 
+function ownedBytes(bytes: Uint8Array) {
+  if (bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength && bytes.buffer instanceof ArrayBuffer) return bytes;
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return copy;
+}
+
 export function parseRobloxFile(bytes: Uint8Array, fileName: string): ParsedRobloxFile {
-  if (bytes.byteLength > MAX_ROBLOX_FILE_BYTES) throw new Error("file_too_large");
-  const format = detectRobloxFormat(bytes);
+  const owned = ownedBytes(bytes);
+  if (owned.byteLength > MAX_ROBLOX_FILE_BYTES) throw new Error("file_too_large");
+  const format = detectRobloxFormat(owned);
   if (!format) throw new Error("unsupported_map");
   if (format === "binary") {
-    const parsed = parseBinaryPlace(bytes, fileName);
+    const parsed = parseBinaryPlace(owned, fileName);
     return {
       kind: parsed.kind,
       xml: parsed.xml,
@@ -55,7 +63,7 @@ export function parseRobloxFile(bytes: Uint8Array, fileName: string): ParsedRobl
       preview: parsed.preview,
     };
   }
-  const dom = readXml(bytes);
+  const dom = readXml(ownedBytes(bytes));
   const xml = Buffer.from(dom.toXml()).toString("utf8");
   const parsed = parseRobloxXml(xml, fileName);
   return {
@@ -71,7 +79,8 @@ export function mergeRobloxFile(
   artifacts: ArtifactBundle,
   mapName?: string,
 ): SavedRobloxFile {
-  const parsed = parseRobloxFile(bytes, fileName);
+  const owned = ownedBytes(bytes);
+  const parsed = parseRobloxFile(owned, fileName);
   const base = safeBaseName(mapName || fileName.replace(/\.(rbxlx|rbxmx|rbxl|rbxm)$/i, ""));
 
   if (parsed.format === "xml") {
@@ -86,7 +95,7 @@ export function mergeRobloxFile(
     };
   }
 
-  const binary = mergeBinaryPlace(bytes, artifacts);
+  const binary = mergeBinaryPlace(owned, artifacts);
   const roundTrip = parseBinaryPlace(binary, fileName);
   const names = roundTrip.instances.map((inst) => inst.name);
   if (!names.includes("AI_Generated_Map") || detectRobloxFormat(binary) !== "binary") {

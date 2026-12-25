@@ -74,6 +74,7 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     const code = err instanceof Error ? err.message : "parse_failed";
     const status = code === "file_too_large" ? 413 : 400;
-    return privateJson({ error: code === "file_too_large" || code === "unsupported_map" ? code : "parse_failed" }, status);
+    const safe = /^[a-z0-9_]{1,64}$/.test(code) ? code : "parse_failed";
+    return privateJson({ error: safe }, status);
   }
 }

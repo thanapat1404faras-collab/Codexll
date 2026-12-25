@@ -19,8 +19,15 @@ export type SavedMap = {
 type PickerWindow = Window & {
   showOpenFilePicker?: (options: {
     multiple?: boolean;
+    excludeAcceptAllOption?: boolean;
     types?: { description: string; accept: Record<string, string[]> }[];
   }) => Promise<FileSystemFileHandle[]>;
+};
+
+const MAP_ACCEPT: Record<string, string[]> = {
+  "application/octet-stream": [".rbxl", ".rbxm", ".rbxlx", ".rbxmx"],
+  "application/xml": [".rbxlx", ".rbxmx"],
+  "text/xml": [".rbxlx", ".rbxmx"],
 };
 
 const ACCEPT = ".rbxl,.rbxlx,.rbxm,.rbxmx";
@@ -32,19 +39,24 @@ export function mapAccept() {
 export async function pickMapFile(): Promise<{ file: File; handle: FileSystemFileHandle | null }> {
   const picker = (window as PickerWindow).showOpenFilePicker;
   if (picker) {
-    const [handle] = await picker({
-      multiple: false,
-      types: [
-        {
-          description: "Roblox map",
-          accept: {
-            "application/octet-stream": [".rbxl", ".rbxlx", ".rbxm", ".rbxmx"],
+    try {
+      const [handle] = await picker({
+        multiple: false,
+        excludeAcceptAllOption: false,
+        types: [
+          {
+            description: "Roblox map",
+            accept: MAP_ACCEPT,
           },
-        },
-      ],
-    });
-    const file = await handle.getFile();
-    return { file, handle };
+        ],
+      });
+      const file = await handle.getFile();
+      return { file, handle };
+    } catch (error) {
+      if (error instanceof DOMException && (error.name === "AbortError" || error.name === "NotAllowedError" || error.name === "SecurityError")) {
+        throw error;
+      }
+    }
   }
   const file = await pickWithInput();
   return { file, handle: null };
@@ -114,8 +126,13 @@ function pickWithInput() {
     input.accept = ACCEPT;
     input.onchange = () => {
       const file = input.files?.[0];
+      input.value = "";
       if (file) resolve(file);
       else reject(new DOMException("No file selected", "AbortError"));
+    };
+    input.oncancel = () => {
+      input.value = "";
+      reject(new DOMException("No file selected", "AbortError"));
     };
     input.click();
   });

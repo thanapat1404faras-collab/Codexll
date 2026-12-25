@@ -1,6 +1,11 @@
-import { decompress as decompressZstd } from "fzstd";
+import { decompress as decompressFzstd } from "fzstd";
+import * as zlib from "node:zlib";
 import type { ParsedRobloxMap, MapTreeNode } from "./robloxXml";
 import type { ArtifactBundle, LuauScript, MapPart, MapSpec, MaterialName } from "./types";
+
+const zstdDecompressSync = (zlib as typeof zlib & {
+  zstdDecompressSync?: (buf: Uint8Array) => Uint8Array;
+}).zstdDecompressSync;
 
 const MAGIC = "<roblox!";
 const SIGNATURE = [0x89, 0xff, 0x0d, 0x0a, 0x1a, 0x0a];
@@ -85,7 +90,7 @@ export function readBinaryChunks(bytes: Uint8Array): { classCount: number; instC
   for (let i = 0; i < SIGNATURE.length; i += 1) {
     if (bytes[8 + i] !== SIGNATURE[i]) throw new Error("unsupported_map");
   }
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const view = dataView(bytes);
   const classCount = view.getInt32(16, true);
   const instCount = view.getInt32(20, true);
   const chunks: BinaryChunk[] = [];
@@ -608,7 +613,7 @@ function decompressLz4(input: Uint8Array, expected: number) {
 
 function rewriteHeader(bytes: Uint8Array, classCount: number, instCount: number) {
   const header = bytes.slice(0, 32);
-  const view = new DataView(header.buffer, header.byteOffset, header.byteLength);
+  const view = dataView(header);
   view.setInt32(16, classCount, true);
   view.setInt32(20, instCount, true);
   return header;
@@ -645,7 +650,7 @@ function writeChunk(name: string, data: Uint8Array) {
   const header = new Uint8Array(16);
   const label = name === "END" ? "END\0" : name;
   header.set(new TextEncoder().encode(label), 0);
-  const view = new DataView(header.buffer);
+  const view = dataView(header);
   view.setUint32(4, 0, true);
   view.setUint32(8, data.length, true);
   return concat([header, data]);
@@ -653,7 +658,7 @@ function writeChunk(name: string, data: Uint8Array) {
 
 function cursor(data: Uint8Array) {
   let offset = 0;
-  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const view = dataView(data);
   return {
     u8() {
       return data[offset++];
@@ -707,17 +712,19 @@ function deinterleaveFloat(bytes: Uint8Array, count: number) {
 }
 
 function encodeFloat(value: number) {
-  const buffer = new ArrayBuffer(4);
-  new DataView(buffer).setFloat32(0, value, false);
-  const bits = new DataView(buffer).getUint32(0, false);
+  const bytes = new Uint8Array(4);
+  const view = dataView(bytes);
+  view.setFloat32(0, value, false);
+  const bits = view.getUint32(0, false);
   return ((bits << 1) | (bits >>> 31)) >>> 0;
 }
 
 function decodeFloat(value: number) {
   const bits = ((value >>> 1) | ((value & 1) << 31)) >>> 0;
-  const buffer = new ArrayBuffer(4);
-  new DataView(buffer).setUint32(0, bits, false);
-  return new DataView(buffer).getFloat32(0, false);
+  const bytes = new Uint8Array(4);
+  const view = dataView(bytes);
+  view.setUint32(0, bits, false);
+  return view.getFloat32(0, false);
 }
 
 function zigzag(value: number) {
@@ -726,6 +733,28 @@ function zigzag(value: number) {
 
 function unzigzag(value: number) {
   return (value >>> 1) ^ -(value & 1);
+}
+
+function decompressZstd(raw: Uint8Array) {
+  const input = ownedBytes(raw);
+  if (typeof zstdDecompressSync === "function") {
+    try {
+      return ownedBytes(zstdDecompressSync(input));
+    } catch {
+      // Node's decoder is preferred, and fzstd covers frames it rejects.
+    }
+  }
+  return ownedBytes(decompressFzstd(input));
+}
+
+function ownedBytes(bytes: Uint8Array) {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return copy;
+}
+
+function dataView(bytes: Uint8Array) {
+  return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 }
 
 function isZstd(bytes: Uint8Array) {
@@ -765,12 +794,12 @@ function u8(value: number) {
 }
 function u32le(value: number) {
   const out = new Uint8Array(4);
-  new DataView(out.buffer).setUint32(0, value, true);
+  dataView(out).setUint32(0, value, true);
   return out;
 }
 function i32le(value: number) {
   const out = new Uint8Array(4);
-  new DataView(out.buffer).setInt32(0, value, true);
+  dataView(out).setInt32(0, value, true);
   return out;
 }
 
