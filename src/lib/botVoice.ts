@@ -71,6 +71,29 @@ export function isMapCommand(text: string) {
   return /(แมพ|แผนที่|obby|map|สร้าง|ทำแมพ|แก้แมพ|เพิ่ม|โมเดล|vfx|สคริปต์|build|create|edit|make a map|roblox)/i.test(value);
 }
 
+export function extractSpokenMapName(text: string) {
+  const value = text.replace(/\s+/g, " ").trim();
+  if (!value) return "";
+  const match =
+    /(?:ชื่อแมพ(?:คือ|ว่า)?|ตั้งชื่อแมพ(?:ว่า)?|map name(?: is)?|name(?: the)? map)\s*[:：]?\s*(.+)$/i.exec(value);
+  if (!match?.[1]) return "";
+  return match[1]
+    .split(/\s+(?:แนวทาง|prompt|direction|สไตล์|style|สร้าง|ทำแมพ|build|create)\b/i)[0]
+    .replace(/[.!?]+$/g, "")
+    .trim()
+    .slice(0, 48);
+}
+
+export function stripSpokenMapName(text: string) {
+  const name = extractSpokenMapName(text);
+  if (!name) return text.replace(/\s+/g, " ").trim();
+  return text
+    .replace(name, "")
+    .replace(/(?:ชื่อแมพ(?:คือ|ว่า)?|ตั้งชื่อแมพ(?:ว่า)?|map name(?: is)?|name(?: the)? map)\s*[:：]?\s*/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export function isConnectCommand(text: string) {
   const spaced = normalizeSpeech(text);
   const compact = spaced.replace(/\s+/g, "");
@@ -101,8 +124,8 @@ export function demoBotReply(botName: string, text: string, lang: Lang, mapReady
   }
   if (/(ช่วย|ทำอะไร|how|help|ใช้ยังไง)/i.test(value)) {
     return lang === "th"
-      ? `ใส่ไฟล์แมพทางซ้าย แล้วบอกฉันว่าอยากได้แมพแบบไหน เช่น “${botName} สร้างแมพ Obby ลอยฟ้า” จากนั้นดาวน์โหลดไฟล์ทางขวาไปเปิดใน Roblox Studio`
-      : `Upload a map on the left, tell me what to build, then download the updated file on the right for Roblox Studio.`;
+      ? `กดเชื่อมต่อ Roblox Studio แล้วเลือกไฟล์แมพ จากนั้นใส่ชื่อแมพและแนวทาง หรือบอกฉันด้วยเสียง แล้วบันทึกกลับลงไฟล์เดิมได้เลย`
+      : `Connect Roblox Studio by choosing a map file, set the map name and direction, then save back to the same file.`;
   }
   return lang === "th"
     ? `${botName} ได้ยินแล้ว: “${text}” ถ้าต้องการให้ทีม AI ลงมือ ให้บอกว่าสร้างหรือแก้แมพแบบไหน`
@@ -113,6 +136,7 @@ export function botSystemPrompt(botName: string, lang: Lang, mapSummary: string)
   return [
     `You are ${botName}, a concise Roblox map studio assistant.`,
     `Reply in ${lang === "th" ? "Thai" : "English"} in at most 3 short sentences.`,
+    "If the user names the map, include one line exactly like MAP_NAME: <map name>.",
     "If the user wants to create or edit a Roblox map, include one final line exactly like MAP_PROMPT: <their map request>.",
     mapSummary ? `Uploaded map summary: ${mapSummary}` : "No map file is uploaded yet.",
   ].join(" ");
@@ -123,6 +147,14 @@ export function extractMapPrompt(reply: string) {
   return match?.[1]?.trim() || "";
 }
 
+export function extractMapName(reply: string) {
+  const match = /MAP_NAME:\s*(.+)$/im.exec(reply);
+  return match?.[1]?.trim().slice(0, 48) || "";
+}
+
 export function stripMapPrompt(reply: string) {
-  return reply.replace(/\n?MAP_PROMPT:\s*.+$/im, "").trim();
+  return reply
+    .replace(/\n?MAP_NAME:\s*.+$/im, "")
+    .replace(/\n?MAP_PROMPT:\s*.+$/im, "")
+    .trim();
 }

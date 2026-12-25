@@ -6,11 +6,13 @@
     "dev": "next dev --turbopack",
     "build": "next build --turbopack",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "tsx --test tests/roblox-file.test.ts tests/quota.test.ts"
   },
   "dependencies": {
     "lucide-react": "^1.96.0",
     "next": "15.5.9",
+    "rbx-dom": "^0.3.0",
     "react": "19.1.0",
     "react-dom": "19.1.0",
     "three": "^0.188.0",
@@ -25,6 +27,7 @@
     "@types/ws": "^8.18.1",
     "eslint": "^9",
     "eslint-config-next": "15.5.9",
+    "tsx": "^4.23.16",
     "typescript": "^5"
   }
 }

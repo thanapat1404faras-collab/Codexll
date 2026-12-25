@@ -87,7 +87,7 @@ export async function postPinnedJson(
   const lib = url.protocol === "https:" ? https : http;
   const port = url.port ? Number(url.port) : url.protocol === "https:" ? 443 : 80;
 
-  return new Promise<{ status: number; text: string }>((resolve, reject) => {
+  return new Promise<{ status: number; text: string; retryAfter: string | null }>((resolve, reject) => {
     const req = lib.request(
       {
         protocol: url.protocol,
@@ -115,7 +115,12 @@ export async function postPinnedJson(
           chunks.push(chunk);
         });
         res.on("end", () => {
-          resolve({ status: res.statusCode || 502, text: Buffer.concat(chunks).toString("utf8") });
+          const retry = res.headers["retry-after"];
+          resolve({
+            status: res.statusCode || 502,
+            text: Buffer.concat(chunks).toString("utf8"),
+            retryAfter: Array.isArray(retry) ? retry[0] ?? null : retry ?? null,
+          });
         });
       },
     );

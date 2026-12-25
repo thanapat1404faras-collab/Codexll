@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import { allowRequest, postPinnedJson, readJsonLimited, resolvePublicHost } from "@/lib/netGuard";
+import { isQuotaText, parseRetryAfter } from "@/lib/quota";
 import { privateJson, requireViewer } from "@/lib/requireViewer";
 
 export const runtime = "nodejs";
@@ -93,8 +94,20 @@ export async function POST(req: NextRequest) {
       return privateJson({ error: "provider_error", status: upstream.status, detail: "redirect_blocked" }, 502);
     }
     if (upstream.status < 200 || upstream.status >= 300) {
+      const detail = sanitize(upstream.text).slice(0, 280);
+      if (isQuotaText(upstream.status, upstream.text)) {
+        return privateJson(
+          {
+            error: "quota_exhausted",
+            status: upstream.status,
+            detail,
+            retryAfter: parseRetryAfter(upstream.retryAfter, upstream.text),
+          },
+          429,
+        );
+      }
       return privateJson(
-        { error: "provider_error", status: upstream.status, detail: sanitize(upstream.text).slice(0, 280) },
+        { error: "provider_error", status: upstream.status, detail },
         502,
       );
     }
@@ -126,7 +139,11 @@ async function postAllowed(target: string, headers: Record<string, string>, body
     signal,
     body,
   });
-  return { status: upstream.status, text: await upstream.text() };
+  return {
+    status: upstream.status,
+    text: await upstream.text(),
+    retryAfter: upstream.headers.get("retry-after"),
+  };
 }
 
 function clamp(n: number, min: number, max: number) {

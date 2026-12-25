@@ -121,9 +121,11 @@ export function mergeGeneratedIntoMap(xml: string, artifacts: ArtifactBundle): s
     ref,
   );
   const lightingBits = lightingXml(artifacts, ref, !parsed.xml.includes('class="Sky"'));
-  const serverScripts = artifacts.scripts.filter((script) => script.className !== "ModuleScript" && script.className !== "LocalScript");
-  const moduleScripts = artifacts.scripts.filter((script) => script.className === "ModuleScript");
-  const localScripts = artifacts.scripts.filter((script) => script.className === "LocalScript");
+  const animationScripts = artifacts.scripts.filter((script) => script.parent === "AI_Animations");
+  const gameplayScripts = artifacts.scripts.filter((script) => script.parent !== "AI_Animations");
+  const serverScripts = gameplayScripts.filter((script) => script.className !== "ModuleScript" && script.className !== "LocalScript");
+  const moduleScripts = gameplayScripts.filter((script) => script.className === "ModuleScript");
+  const localScripts = gameplayScripts.filter((script) => script.className === "LocalScript");
   const serverFolder = folderXml(
     "AI_Scripts",
     [
@@ -146,17 +148,22 @@ export function mergeGeneratedIntoMap(xml: string, artifacts: ArtifactBundle): s
     moduleScripts.map((script) => scriptXml(script, ref())),
     ref,
   );
+  const animationFolder = folderXml(
+    "AI_Animations",
+    animationScripts.map((script) => scriptXml(script, ref())),
+    ref,
+  );
 
   if (parsed.kind === "place") {
     let next = xml;
-    next = insertIntoService(next, "Workspace", mapFolder + vfxFolder);
+    next = insertIntoService(next, "Workspace", mapFolder + vfxFolder + animationFolder);
     next = insertIntoService(next, "Lighting", lightingBits);
     next = insertIntoService(next, "ServerScriptService", serverFolder);
     next = insertIntoService(next, "ReplicatedStorage", moduleFolder);
     return next;
   }
 
-  return insertIntoFirstItem(xml, mapFolder + vfxFolder + lightingBits + serverFolder + moduleFolder);
+  return insertIntoFirstItem(xml, mapFolder + vfxFolder + animationFolder + lightingBits + serverFolder + moduleFolder);
 }
 
 type ItemNode = {

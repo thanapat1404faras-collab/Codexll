@@ -1,3 +1,4 @@
+import { QuotaError } from "./quota";
 import type { ProviderConfig } from "./types";
 
 export async function callModel(opts: {
@@ -28,8 +29,12 @@ export async function callModel(opts: {
     text?: string;
     error?: string;
     detail?: string;
+    retryAfter?: number | null;
     usage?: { prompt?: number; completion?: number };
   };
+  if (data.error === "quota_exhausted" || (res.status === 429 && data.error !== "rate_limited")) {
+    throw new QuotaError(data.detail || "quota_exhausted", data.retryAfter ?? null);
+  }
   if (!res.ok || !data.text) {
     throw new Error(data.detail || data.error || "ai_failed");
   }

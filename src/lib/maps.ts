@@ -3,11 +3,11 @@ import type { MapEmitter, MapLight, MapPart, MapSpec, ThemeId } from "./types";
 export function detectTheme(prompt: string): ThemeId {
   const p = prompt.toLowerCase();
   if (
-    /cyber|neon|นีออน|เมือง|รถ|vehicle|ไซเบอร์/.test(p)
+    /cyber|neon|นีออน|เมือง|รถ|vehicle|ไซเบอร์|sci-?fi|อนาคต|tycoon|rp\b/.test(p)
   ) {
     return "cyber";
   }
-  if (/dungeon|บอส|ดันเจี้ยน|ไฟ|หมอก|boss|lava|ลาวา/.test(p)) {
+  if (/dungeon|บอส|ดันเจี้ยน|ไฟ|หมอก|boss|lava|ลาวา|สยอง|horror/.test(p)) {
     return "dungeon";
   }
   return "fantasy";

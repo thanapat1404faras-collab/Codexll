@@ -2,12 +2,14 @@ export type Lang = "th" | "en";
 
 export type AgentId =
   | "director"
-  | "designer"
-  | "architect"
-  | "modeler"
+  | "planner"
+  | "artist"
   | "vfx"
+  | "builder"
+  | "animator"
   | "scripter"
-  | "qa"
+  | "hunter"
+  | "playtester"
   | "packager";
 
 export type DepartmentId = "plan" | "design" | "art" | "code" | "verify";
@@ -146,6 +148,9 @@ export type AppSettings = {
   perAgent: Partial<Record<AgentId, ProviderConfig>>;
   providerKeys: Partial<Record<ProviderId, string>>;
   coopPreset: boolean;
+  pipelineRev: number;
+  astraModel: string;
+  pauseOnQuota: boolean;
   enabled: Record<AgentId, boolean>;
   meshyKey: string;
   tripoKey: string;

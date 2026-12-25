@@ -4,15 +4,10 @@ import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef, useState } from "react";
 import BotAssistant, { type BotAssistantHandle } from "./BotAssistant";
 import {
-  useBridgeHealth,
-  useBridgePrefs,
-} from "./StudioConnect";
-import {
   AGENT_META,
   AGENT_ORDER,
   PROVIDERS,
   SYSTEM_PROMPTS,
-  TEMPLATES,
   applyGrokCodexCoop,
   defaultSettings,
   isFreeProvider,
@@ -32,22 +27,18 @@ import {
   summarizeLive,
 } from "@/lib/pipeline";
 import { cleanBotName, loadBotPrefs, saveBotPrefs, type BotSpeed } from "@/lib/botVoice";
+import { ASTRA_LABEL, isQuotaError } from "@/lib/quota";
 import { loadSettings, readCache, saveSettings, writeCache } from "@/lib/storage";
 import {
-  buildStudioBundle,
-  fetchHealth,
-  isLocalApp,
-  localHealth,
-  pushBundle,
-  pushLocalFallback,
-  waitForAck,
-} from "@/lib/studioSync";
-import {
-  isBinaryRobloxFile,
-  mergeGeneratedIntoMap,
-  parseRobloxXml,
-  type ParsedRobloxMap,
-} from "@/lib/robloxXml";
+  isPickerAbort,
+  isPickerGestureError,
+  mergeLinkedMap,
+  parseLinkedMap,
+  pickMapFile,
+  writeLinkedFile,
+  type LinkedMap,
+  type SavedMap,
+} from "@/lib/mapFileClient";
 import {
   compactJson,
   emptyUsage,
@@ -72,53 +63,69 @@ const MapPreview = dynamic(() => import("./MapPreview"), { ssr: false });
 
 const IDLE: Record<AgentId, NodeStatus> = {
   director: "idle",
-  designer: "idle",
-  architect: "idle",
-  modeler: "idle",
+  planner: "idle",
+  artist: "idle",
   vfx: "idle",
+  builder: "idle",
+  animator: "idle",
   scripter: "idle",
-  qa: "idle",
+  hunter: "idle",
+  playtester: "idle",
   packager: "idle",
 };
 
 export default function StudioApp() {
   const [settings, setSettings] = useState<AppSettings>(defaultSettings);
   const [hydrated, setHydrated] = useState(false);
-  const [prompt, setPrompt] = useState(TEMPLATES[0].th);
+  const [prompt, setPrompt] = useState("");
   const [statuses, setStatuses] = useState(IDLE);
   const [outputs, setOutputs] = useState<Partial<Record<AgentId, AgentOutput>>>({});
-  const [, setSelected] = useState<AgentId | null>("director");
+  const [selected, setSelected] = useState<AgentId | null>("director");
   const [running, setRunning] = useState(false);
   const [paused, setPaused] = useState(false);
   const [waitingGate, setWaitingGate] = useState<string | null>(null);
   const [artifacts, setArtifacts] = useState<ArtifactBundle | null>(null);
-  const [uploadedMap, setUploadedMap] = useState<(ParsedRobloxMap & { fileName: string }) | null>(null);
-  const [mergedFile, setMergedFile] = useState<{ name: string; xml: string } | null>(null);
+  const [uploadedMap, setUploadedMap] = useState<LinkedMap | null>(null);
+  const [mergedFile, setMergedFile] = useState<SavedMap | null>(null);
   const [uploadNote, setUploadNote] = useState("");
   const [dragOver, setDragOver] = useState(false);
-  const fileRef = useRef<HTMLInputElement>(null);
+  const sourceFileRef = useRef<File | null>(null);
+  const fileHandleRef = useRef<FileSystemFileHandle | null>(null);
   const [usage, setUsage] = useState<UsageTotals>(emptyUsage);
   const [errors, setErrors] = useState<string[]>([]);
   const [timeline, setTimeline] = useState<TimelineEvent[]>([]);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [bridgePrefs, setBridgePrefs] = useBridgePrefs();
-  const bridgeHealth = useBridgeHealth(bridgePrefs);
-  const [testingBridge, setTestingBridge] = useState(false);
-  const [bridgeNote, setBridgeNote] = useState("");
-  const [pushing, setPushing] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [syncNote, setSyncNote] = useState("");
+  const [toast, setToast] = useState("");
   const [botName, setBotName] = useState("NOVA");
+  const [mapName, setMapName] = useState("");
+  const [autoSave, setAutoSave] = useState(false);
+  const [needsFilePick, setNeedsFilePick] = useState(false);
+  const [canOverwrite, setCanOverwrite] = useState(false);
   const [prefsEpoch, setPrefsEpoch] = useState(0);
-  const [connectSheet, setConnectSheet] = useState(false);
   const [exportMenu, setExportMenu] = useState(false);
-  const [bridgeUp, setBridgeUp] = useState(false);
+  const [quotaPause, setQuotaPause] = useState<{ agent: AgentId; retryAfter: number | null; until: number | null } | null>(null);
+  const [quotaLeft, setQuotaLeft] = useState<number | null>(null);
   const botRef = useRef<BotAssistantHandle>(null);
   const pausedRef = useRef(false);
   const stopRef = useRef(false);
   const gateRef = useRef<(() => void) | null>(null);
+  const quotaCheckpointRef = useRef<{
+    prompt: string;
+    startIndex: number;
+    outputs: Partial<Record<AgentId, AgentOutput>>;
+    handoff: Record<string, unknown>;
+    tokensIn: number;
+    tokensOut: number;
+    tokensSaved: number;
+    cost: number;
+    model3dUrl: string;
+    model3dNote: string;
+  } | null>(null);
 
   const lang = settings.lang;
-  const studioConnected = Boolean(bridgeHealth?.ok || bridgeUp);
+  const studioConnected = Boolean(uploadedMap);
 
   useEffect(() => {
     setSettings(loadSettings());
@@ -131,37 +138,31 @@ export default function StudioApp() {
   }, [settings, hydrated]);
 
   useEffect(() => {
-    if (!settingsOpen && !connectSheet) return;
+    if (!settingsOpen) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       setSettingsOpen(false);
-      setConnectSheet(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [settingsOpen, connectSheet]);
+  }, [settingsOpen]);
 
   useEffect(() => {
-    setBridgeUp(Boolean(bridgeHealth?.ok));
-  }, [bridgeHealth]);
+    if (!toast) return;
+    const id = window.setTimeout(() => setToast(""), 4200);
+    return () => window.clearTimeout(id);
+  }, [toast]);
 
   useEffect(() => {
-    if (!connectSheet || !bridgeHealth?.ok) return;
-    setConnectSheet(false);
-    void botRef.current?.speakLine(
-      lang === "th" ? "เชื่อมต่อ Roblox Studio เรียบร้อยแล้วค่ะ" : "Roblox Studio is connected.",
-    );
-    if (artifacts && bridgePrefs.token.trim()) void pushToStudio();
-    else if (artifacts) {
-      setSyncNote(
-        lang === "th"
-          ? "เชื่อมต่อแล้ว วาง Sync Token ในตั้งค่า แล้วกดส่งเข้า Roblox Studio"
-          : "Connected. Paste the Sync Token in Settings, then send the map to Roblox Studio.",
-      );
+    if (!quotaPause?.until) {
+      setQuotaLeft(quotaPause?.retryAfter ?? null);
+      return;
     }
-    // Speak once when the bridge appears while the connect sheet is open.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [connectSheet, bridgeHealth?.ok]);
+    const tick = () => setQuotaLeft(Math.max(0, Math.ceil((quotaPause.until! - Date.now()) / 1000)));
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [quotaPause]);
 
   const reports = useMemo(
     () => AGENT_ORDER.filter((id) => outputs[id]).map((id) => ({ id, ...outputs[id]! })),
@@ -200,43 +201,65 @@ export default function StudioApp() {
     setWaitingGate(null);
   }
 
-  async function runWorkflow(promptOverride?: string) {
-    const jobPrompt = (promptOverride ?? prompt).trim();
+  async function runWorkflow(promptOverride?: string, resume = false) {
+    const checkpoint = resume ? quotaCheckpointRef.current : null;
+    const jobPrompt = (checkpoint?.prompt ?? promptOverride ?? prompt).trim();
     if (!jobPrompt || running) return;
-    if (promptOverride) setPrompt(promptOverride);
+    if (!resume && quotaCheckpointRef.current) return;
+    if (promptOverride && !resume) setPrompt(promptOverride);
     stopRef.current = false;
     pausedRef.current = false;
     setPaused(false);
     setRunning(true);
-    setErrors([]);
-    setArtifacts(null);
-    setOutputs({});
-    setStatuses({ ...IDLE });
-    setUsage(emptyUsage());
-    setTimeline([]);
-    pushEvent({ kind: "info", text: t(lang, "เริ่มเวิร์กโฟลว์สตูดิโอ", "Studio workflow started") });
+    setQuotaPause(null);
+    if (!resume) {
+      quotaCheckpointRef.current = null;
+      setErrors([]);
+      setArtifacts(null);
+      setOutputs({});
+      setStatuses({ ...IDLE });
+      setUsage(emptyUsage());
+      setTimeline([]);
+      pushEvent({ kind: "info", text: t(lang, "เริ่มเวิร์กโฟลว์สตูดิโอ", "Studio workflow started") });
+    } else {
+      pushEvent({ kind: "info", text: t(lang, "ทำต่อหลังโควตารีเซ็ต", "Resuming after quota reset") });
+    }
 
-    const nextOutputs: Partial<Record<AgentId, AgentOutput>> = {};
-    let handoff: Record<string, unknown> = {
+    const nextOutputs: Partial<Record<AgentId, AgentOutput>> = { ...(checkpoint?.outputs ?? {}) };
+    if (resume) {
+      setOutputs({ ...nextOutputs });
+      setStatuses((prev) => {
+        const next = { ...prev };
+        for (const id of AGENT_ORDER) {
+          if (nextOutputs[id]) next[id] = "done";
+        }
+        return next;
+      });
+    }
+    let handoff: Record<string, unknown> = checkpoint?.handoff ?? {
       prompt: jobPrompt.slice(0, 240),
+      mapName: mapName.trim() || null,
       existingMap: uploadedMap?.summary ?? null,
     };
-    let tokensIn = 0;
-    let tokensOut = 0;
-    let tokensSaved = 0;
-    let cost = 0;
-    let model3dUrl = "";
-    let model3dNote = "";
+    let tokensIn = checkpoint?.tokensIn ?? 0;
+    let tokensOut = checkpoint?.tokensOut ?? 0;
+    let tokensSaved = checkpoint?.tokensSaved ?? 0;
+    let cost = checkpoint?.cost ?? 0;
+    let model3dUrl = checkpoint?.model3dUrl ?? "";
+    let model3dNote = checkpoint?.model3dNote ?? "";
+    let quotaHit = false;
+    const startIndex = checkpoint?.startIndex ?? 0;
 
     try {
-      for (const agent of AGENT_ORDER) {
+      for (const [index, agent] of AGENT_ORDER.entries()) {
+        if (index < startIndex) continue;
         if (stopRef.current) break;
         await waitIfPaused();
         if (stopRef.current) break;
 
-        if (agent === "architect") await waitForGate("G0", agent);
-        if (agent === "modeler") await waitForGate("G1", agent);
-        if (agent === "qa") await waitForGate("G2", agent);
+        if (agent === "planner") await waitForGate("G0", agent);
+        if (agent === "builder") await waitForGate("G1", agent);
+        if (agent === "hunter") await waitForGate("G2", agent);
 
         if (!settings.enabled[agent]) {
           setStatuses((s) => ({ ...s, [agent]: "skipped" }));
@@ -284,28 +307,55 @@ export default function StudioApp() {
             cached: true,
           };
           tokensSaved += AGENT_META[agent].budget[settings.tokenMode];
-        } else if (cfg.provider === "demo" || agent === "packager" || agent === "qa") {
+        } else if (cfg.provider === "demo") {
           await sleep(agent === "packager" ? 420 : 700);
           output = demoOutput(agent, jobPrompt, lang, handoff);
-          if (cfg.provider !== "demo" && agent !== "packager") {
-            try {
-              const liveOut = await runLive(agent, cfg, jobPrompt, handoff, settings.tokenMode);
-              output = liveOut;
-            } catch (err) {
-              const msg = err instanceof Error ? err.message : "live_failed";
-              setErrors((e) => [...e, `${AGENT_META[agent].titleTh}: ${msg}`]);
-              output = { ...output, summary: `${output.summary} · fallback demo` };
-            }
-          }
         } else {
           try {
             output = await runLive(agent, cfg, jobPrompt, handoff, settings.tokenMode);
           } catch (err) {
+            if (isQuotaError(err) && settings.pauseOnQuota && AGENT_META[agent].critical) {
+              const retryAfter = "retryAfter" in err && typeof err.retryAfter === "number" ? err.retryAfter : null;
+              quotaCheckpointRef.current = {
+                prompt: jobPrompt,
+                startIndex: index,
+                outputs: { ...nextOutputs },
+                handoff,
+                tokensIn,
+                tokensOut,
+                tokensSaved,
+                cost,
+                model3dUrl,
+                model3dNote,
+              };
+              setStatuses((s) => ({ ...s, [agent]: "waiting" }));
+              setQuotaPause({
+                agent,
+                retryAfter,
+                until: retryAfter != null ? Date.now() + retryAfter * 1000 : null,
+              });
+              pushEvent({
+                agent,
+                kind: "error",
+                text: t(
+                  lang,
+                  "โควต้า GPT 6.3 Astra เต็ม — หยุดการสร้างไว้ชั่วคราวเพื่อรอโควต้ารีเซ็ต",
+                  "GPT 6.3 Astra quota is exhausted. Generation is paused until the quota resets.",
+                ),
+              });
+              quotaHit = true;
+              break;
+            }
             const msg = err instanceof Error ? err.message : "live_failed";
             setErrors((e) => [...e, `${AGENT_META[agent].titleTh}: ${msg}`]);
             setStatuses((s) => ({ ...s, [agent]: "error" }));
+            if (AGENT_META[agent].critical) {
+              pushEvent({ agent, kind: "error", text: msg });
+              quotaHit = true;
+              break;
+            }
             output = demoOutput(agent, jobPrompt, lang, handoff);
-            output.summary = `${output.summary} · ${t(lang, "ใช้ผลจำลองแทน", "used demo fallback")}`;
+            output.summary = `${output.summary} · ${t(lang, "ไม่ใช้โควต้า · งานเสริม", "No quota · supporting task")}`;
           }
         }
 
@@ -336,7 +386,7 @@ export default function StudioApp() {
           text: output.summary,
         });
 
-        if (agent === "modeler") {
+        if (agent === "artist") {
           const vendor =
             settings.prefer3d === "tripo" || (settings.prefer3d === "auto" && settings.tripoKey)
               ? "tripo"
@@ -367,17 +417,32 @@ export default function StudioApp() {
         }
       }
 
-      if (!stopRef.current) {
-        const bundle = assembleArtifacts(jobPrompt, lang, nextOutputs, model3dUrl, model3dNote);
-        if (!settings.enabled.qa) {
-          bundle.qa.issues.push(t(lang, "ข้าม QA ตามที่ปิดโหนด", "QA was skipped"));
+      if (!stopRef.current && !quotaHit) {
+        const bundle = assembleArtifacts(jobPrompt, lang, nextOutputs, model3dUrl, model3dNote, mapName);
+        if (!settings.enabled.hunter) {
+          bundle.qa.issues.push(t(lang, "ข้ามการหาบัคตามที่ปิดโหนด", "Bug hunting was skipped"));
         }
         setArtifacts(bundle);
-        if (uploadedMap) {
-          const xml = mergeGeneratedIntoMap(uploadedMap.xml, bundle);
-          const ext = uploadedMap.fileName.toLowerCase().endsWith(".rbxmx") ? "rbxmx" : "rbxlx";
-          const base = uploadedMap.fileName.replace(/\.(rbxlx|rbxmx)$/i, "");
-          setMergedFile({ name: `${base}-updated.${ext}`, xml });
+        if (uploadedMap && sourceFileRef.current) {
+          try {
+            const saved = await mergeLinkedMap(sourceFileRef.current, bundle, mapName);
+            setMergedFile(saved);
+            if (saved.note) setUploadNote(saved.note);
+            if (autoSave && fileHandleRef.current) {
+              await writeLinkedFile(fileHandleRef.current, saved.bytes);
+              setToast(
+                t(
+                  lang,
+                  `บันทึกอัปเดตลง ${uploadedMap.fileName} แล้ว — เปิดหรือรีโหลดใน Roblox Studio ได้เลย`,
+                  `Saved updates to ${uploadedMap.fileName}. Open or reload it in Roblox Studio.`,
+                ),
+              );
+            }
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : "merge_failed";
+            setErrors((e) => [...e, msg]);
+            setMergedFile(null);
+          }
         } else {
           setMergedFile(null);
         }
@@ -405,98 +470,29 @@ export default function StudioApp() {
     stopRef.current = true;
     pausedRef.current = false;
     gateRef.current?.();
+    quotaCheckpointRef.current = null;
+    setQuotaPause(null);
     setRunning(false);
   }
 
-  async function testBridge() {
-    setTestingBridge(true);
-    setBridgeNote("");
-    try {
-      const health = await fetchHealth(bridgePrefs.url);
-      if (health.studioConnected) {
-        setBridgeNote(t(lang, "เชื่อมต่อแล้ว ทั้งสะพานและปลั๊กอินพร้อม", "Connected. Bridge and plugin are ready."));
-      } else {
-        setBridgeNote(t(lang, "เจอสะพานแล้ว แต่ปลั๊กอินยังไม่ poll — เปิด Studio แล้วใส่ Sync Token ให้ตรงกัน", "Bridge is up, but the plugin is not polling yet. Open Studio and use the same Sync Token."));
-      }
-    } catch {
-      if (isLocalApp()) {
-        setBridgeNote(t(lang, "ยังไม่เจอสะพานที่ 127.0.0.1:4848 ให้เปิด start-bridge ก่อน", "No bridge on 127.0.0.1:4848 yet. Start the bridge first."));
-      } else {
-        setBridgeNote(t(lang, "เบราว์เซอร์ยังต่อ 127.0.0.1:4848 ไม่ได้ เปิด start-bridge บนเครื่องนี้ แล้วอนุญาตการเชื่อมต่อเครื่องท้องถิ่นถ้าเบราว์เซอร์ถาม", "The browser cannot reach 127.0.0.1:4848. Start the bridge on this computer and allow local network access if asked."));
-      }
-    } finally {
-      setTestingBridge(false);
-    }
+  function resumeAfterQuota() {
+    if (!quotaCheckpointRef.current || running) return;
+    void runWorkflow(quotaCheckpointRef.current.prompt, true);
   }
 
-  async function pushToStudio() {
-    if (!artifacts) {
-      setSyncNote(t(lang, "รันเวิร์กโฟลว์ก่อนส่งเข้า Studio", "Run the workflow before pushing to Studio."));
-      return;
-    }
-    if (!bridgePrefs.token.trim()) {
-      setConnectSheet(true);
-      setSyncNote(t(lang, "ใส่ Sync Token จากหน้าต่าง bridge ก่อน", "Paste the Sync Token from the bridge window first."));
-      return;
-    }
-    setPushing(true);
-    setSyncNote(t(lang, "กำลังส่งเข้า Roblox Studio...", "Pushing to Roblox Studio..."));
-    const bundle = buildStudioBundle(artifacts);
-    try {
-      let id = bundle.id;
-      try {
-        id = await pushBundle(bridgePrefs.url, bridgePrefs.token.trim(), bundle);
-        const ack = await waitForAck(bridgePrefs.url, bridgePrefs.token.trim(), id);
-        if (!ack.ok) throw new Error(ack.error || "studio_build_failed");
-        const msg = t(
-          lang,
-          `ส่งเข้า Roblox Studio สำเร็จ — สร้าง ${ack.parts} Parts, ${ack.scripts} Scripts, ${ack.vfx} VFX`,
-          `Pushed to Roblox Studio — created ${ack.parts} Parts, ${ack.scripts} Scripts, ${ack.vfx} VFX`,
-        );
-        setSyncNote(msg);
-        pushEvent({ kind: "export", text: msg });
-      } catch (err) {
-        if (!isLocalApp()) throw err;
-        await pushLocalFallback(bridgePrefs.token.trim(), bundle);
-        setSyncNote(t(lang, "ส่งเข้าคิวท้องถิ่นแล้ว รอปลั๊กอินรับงาน", "Queued on the local app. Waiting for the plugin."));
-      }
-    } catch (err) {
-      const msg = t(
-        lang,
-        `ส่งเข้า Studio ไม่สำเร็จ: ${err instanceof Error ? err.message : "error"}`,
-        `Studio push failed: ${err instanceof Error ? err.message : "error"}`,
-      );
-      setSyncNote(msg);
-      setErrors((e) => [...e, msg]);
-    } finally {
-      setPushing(false);
-    }
-  }
-
-  async function onMapFile(file: File | undefined) {
-    if (!file) return;
+  async function linkMapFile(file: File, handle: FileSystemFileHandle | null) {
     setUploadNote("");
-    const bytes = new Uint8Array(await file.slice(0, 16).arrayBuffer());
-    if (isBinaryRobloxFile(file.name, bytes)) {
-      setUploadedMap(null);
-      setMergedFile(null);
-      setUploadNote(
-        t(
-          lang,
-          "ไฟล์นี้เป็นแบบ Binary — ใน Roblox Studio ให้กด File → Save to File As... แล้วเลือกเป็น `.rbxlx` (XML) เพื่อให้เว็บอ่านและแก้ไขแมพให้ได้ครับ",
-          "This file is binary. In Roblox Studio use File → Save to File As... and choose .rbxlx (XML) so the site can read and edit the map.",
-        ),
-      );
-      return;
-    }
-    if (file.size > 8_000_000) {
-      setUploadNote(t(lang, "ไฟล์ใหญ่เกิน 8 MB", "File is larger than 8 MB"));
-      return;
+    setNeedsFilePick(false);
+    if (file.size > 12_000_000) {
+      setUploadNote(t(lang, "ไฟล์ใหญ่เกิน 12 MB", "File is larger than 12 MB"));
+      return "";
     }
     try {
-      const xml = await file.text();
-      const parsed = parseRobloxXml(xml, file.name);
-      setUploadedMap({ ...parsed, fileName: file.name });
+      const parsed = await parseLinkedMap(file);
+      sourceFileRef.current = file;
+      fileHandleRef.current = handle;
+      setCanOverwrite(Boolean(handle));
+      setUploadedMap(parsed);
       setMergedFile(null);
       setArtifacts(null);
       setOutputs({});
@@ -505,22 +501,40 @@ export default function StudioApp() {
       setTimeline([]);
       setErrors([]);
       setUsage(emptyUsage());
-      setUploadNote("");
+      if (!mapName.trim()) setMapName(file.name.replace(/\.(rbxlx|rbxmx|rbxl|rbxm)$/i, ""));
+      return t(
+        lang,
+        `เชื่อมต่อไฟล์แมพ ${file.name} เรียบร้อยแล้วค่ะ พร้อมสร้างแมพได้เลย`,
+        `Linked map file ${file.name}. Ready to build.`,
+      );
     } catch {
-      setUploadNote(t(lang, "อ่านไฟล์แมพไม่สำเร็จ ใช้ไฟล์ .rbxlx หรือ .rbxmx แบบ XML", "Could not read the map. Use an XML .rbxlx or .rbxmx file."));
+      sourceFileRef.current = null;
+      fileHandleRef.current = null;
+      setCanOverwrite(false);
+      setUploadedMap(null);
+      setUploadNote(t(lang, "อ่านไฟล์แมพไม่สำเร็จ ใช้ไฟล์ .rbxl .rbxlx .rbxm หรือ .rbxmx", "Could not read the map. Use a .rbxl, .rbxlx, .rbxm, or .rbxmx file."));
+      return t(lang, "อ่านไฟล์แมพไม่สำเร็จค่ะ", "I could not read that map file.");
     }
+  }
+
+  async function onMapFile(file: File | undefined, handle: FileSystemFileHandle | null = null) {
+    if (!file) return;
+    const line = await linkMapFile(file, handle);
+    if (line) await botRef.current?.speakLine(line);
   }
 
   function downloadUpdatedMap() {
     if (mergedFile) {
-      download(mergedFile.name, mergedFile.xml, "application/xml");
+      downloadBytes(mergedFile.fileName, mergedFile.bytes);
       return;
     }
-    if (artifacts) download(`${artifacts.map.name}.rbxmx`, artifacts.rbxmx, "application/xml");
+    if (artifacts) downloadBytes(`${safeDownloadName(mapName || artifacts.map.name)}.rbxmx`, new TextEncoder().encode(artifacts.rbxmx));
   }
 
-  function download(filename: string, content: string, type: string) {
-    const blob = new Blob([content], { type });
+  function downloadBytes(filename: string, bytes: Uint8Array) {
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    const blob = new Blob([copy], { type: "application/octet-stream" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -529,59 +543,62 @@ export default function StudioApp() {
     URL.revokeObjectURL(url);
   }
 
+  async function saveBackToFile() {
+    if (!mergedFile || !fileHandleRef.current || !uploadedMap) return;
+    setSaving(true);
+    try {
+      await writeLinkedFile(fileHandleRef.current, mergedFile.bytes);
+      setToast(
+        t(
+          lang,
+          `บันทึกอัปเดตลง ${uploadedMap.fileName} แล้ว — เปิดหรือรีโหลดใน Roblox Studio ได้เลย`,
+          `Saved updates to ${uploadedMap.fileName}. Open or reload it in Roblox Studio.`,
+        ),
+      );
+    } catch {
+      setSyncNote(t(lang, "บันทึกทับไฟล์เดิมไม่สำเร็จ ลองดาวน์โหลดไฟล์ใหม่แทน", "Could not overwrite the original file. Download a new copy instead."));
+    } finally {
+      setSaving(false);
+    }
+  }
+
   function openSettings() {
     setSettingsOpen(true);
   }
 
-  async function connectStudio() {
-    const succeed = () => {
-      setBridgeUp(true);
-      setConnectSheet(false);
-      if (artifacts && bridgePrefs.token.trim()) void pushToStudio();
-      else if (artifacts) {
-        setSyncNote(
-          lang === "th"
-            ? "เชื่อมต่อแล้ว วาง Sync Token ในตั้งค่า แล้วกดส่งเข้า Roblox Studio"
-            : "Connected. Paste the Sync Token in Settings, then send the map to Roblox Studio.",
-        );
-      }
-      return lang === "th"
-        ? "เชื่อมต่อ Roblox Studio เรียบร้อยแล้วค่ะ"
-        : "Roblox Studio is connected.";
-    };
+  async function connectStudio(fromGesture = false) {
+    if (uploadedMap) {
+      return t(
+        lang,
+        `เชื่อมต่อไฟล์แมพ ${uploadedMap.fileName} เรียบร้อยแล้วค่ะ พร้อมสร้างแมพได้เลย`,
+        `Linked map file ${uploadedMap.fileName}. Ready to build.`,
+      );
+    }
     try {
-      const health = await fetchHealth(bridgePrefs.url || "http://127.0.0.1:4848");
-      if (health.ok) return succeed();
-    } catch {
-      setBridgeUp(false);
+      const picked = await pickMapFile();
+      const line = await linkMapFile(picked.file, picked.handle);
+      return line || t(lang, "เลือกไฟล์แมพไม่สำเร็จค่ะ", "The map file could not be linked.");
+    } catch (error) {
+      if (isPickerAbort(error)) {
+        return t(lang, "ยังไม่ได้เลือกไฟล์แมพค่ะ", "No map file was selected.");
+      }
+      if (!fromGesture || isPickerGestureError(error)) {
+        setNeedsFilePick(true);
+        return t(lang, "กดเลือกไฟล์แมพได้เลยค่ะ", "Tap Choose map file to continue.");
+      }
+      setNeedsFilePick(true);
+      return t(lang, "กดเลือกไฟล์แมพได้เลยค่ะ", "Tap Choose map file to continue.");
     }
-    if (isLocalApp()) {
-      const local = await localHealth();
-      if (local?.ok) return succeed();
-    }
-    setBridgeUp(false);
-    setConnectSheet(true);
-    return lang === "th"
-      ? "ยังไม่พบ Bridge ค่ะ กดเปิด Bridge และเชื่อมต่อ แล้วเปิดไฟล์ที่ดาวน์โหลดได้เลย"
-      : "I could not find the Bridge yet. Tap Open Bridge and connect, then run the downloaded file.";
   }
 
-  function downloadBridgeKit() {
-    const link = document.createElement("a");
-    link.href = "/studio-bridge/studio-flow-bridge.zip";
-    link.download = "studio-flow-bridge.zip";
-    link.click();
+  async function chooseMapFromGesture() {
+    const line = await connectStudio(true);
+    await botRef.current?.speakLine(line);
   }
 
   const botPrefs = loadBotPrefs();
-  const pipeline = [
-    { id: "plan", th: "วางแผน", en: "Plan", agents: ["director", "designer"] as AgentId[] },
-    { id: "design", th: "ออกแบบแมพ", en: "Map design", agents: ["architect"] as AgentId[] },
-    { id: "art", th: "โมเดล & เอฟเฟก", en: "Models & VFX", agents: ["modeler", "vfx"] as AgentId[] },
-    { id: "code", th: "เขียนโค้ด", en: "Code", agents: ["scripter"] as AgentId[] },
-    { id: "verify", th: "ตรวจสอบ", en: "Review", agents: ["qa", "packager"] as AgentId[] },
-  ];
-  const activeStage = pipeline.find((stage) => stage.agents.some((id) => statuses[id] === "running" || statuses[id] === "waiting"))?.id;
+  const selectedMeta = selected ? AGENT_META[selected] : null;
+  const selectedOutput = selected ? outputs[selected] : undefined;
 
   function updateBotPref(patch: Partial<ReturnType<typeof loadBotPrefs>>) {
     saveBotPrefs({ ...loadBotPrefs(), ...patch, name: botName });
@@ -589,14 +606,29 @@ export default function StudioApp() {
   }
 
   async function speakConnect() {
-    const line = await connectStudio();
+    const line = await connectStudio(true);
     await botRef.current?.speakLine(line);
   }
 
   function exportPrimary() {
     if (!artifacts) return;
-    if (studioConnected) void pushToStudio();
+    if (canOverwrite && mergedFile) void saveBackToFile();
     else downloadUpdatedMap();
+  }
+
+  function startMapBuild() {
+    const next = prompt.trim();
+    if (!next || quotaPause) return;
+    void runWorkflow(next);
+  }
+
+  function applyStyleChip(label: string) {
+    setPrompt((current) => {
+      const base = current.trim();
+      if (!base) return label;
+      if (base.includes(label)) return base;
+      return `${base} · ${label}`;
+    });
   }
 
   return (
@@ -635,38 +667,51 @@ export default function StudioApp() {
             onClick={() => void speakConnect()}
           >
             <i />
-            {studioConnected ? t(lang, "เชื่อมต่อแล้ว", "Connected") : t(lang, "เชื่อมต่อ Roblox Studio", "Connect Roblox Studio")}
+            {studioConnected && uploadedMap
+              ? t(lang, `เชื่อมต่อแล้ว · ${uploadedMap.fileName}`, `Connected · ${uploadedMap.fileName}`)
+              : t(lang, "เชื่อมต่อ Roblox Studio", "Connect Roblox Studio")}
           </button>
         </div>
       </header>
 
+      {quotaPause ? (
+        <div className="quota-banner" role="status">
+          <p>{t(lang, "โควต้า GPT 6.3 Astra เต็ม — หยุดการสร้างไว้ชั่วคราวเพื่อรอโควต้ารีเซ็ต", "GPT 6.3 Astra quota is exhausted. Generation is paused until the quota resets.")}</p>
+          {quotaLeft != null ? (
+            <span>{t(lang, `ลองใหม่ได้ใน ${quotaLeft} วินาที`, `Retry in ${quotaLeft}s`)}</span>
+          ) : null}
+          <button className="primary-export" type="button" onClick={resumeAfterQuota} disabled={running || (quotaLeft != null && quotaLeft > 0)}>
+            {t(lang, "ทำต่อเมื่อโควต้ารีเซ็ต", "Resume when quota resets")}
+          </button>
+        </div>
+      ) : null}
+
       <main className="workspace-grid">
         <section className="zone zone-nova">
-          <input
-            ref={fileRef}
-            type="file"
-            accept=".rbxlx,.rbxmx,.rbxl,.rbxm,application/xml,text/xml"
-            hidden
-            onChange={(e) => {
-              onMapFile(e.target.files?.[0]);
-              e.target.value = "";
-            }}
-          />
           {uploadedMap ? (
-            <div className="file-row">
-              <span>{uploadedMap.fileName}</span>
-              <button
-                type="button"
-                className="icon-quiet"
-                onClick={() => {
-                  setUploadedMap(null);
-                  setMergedFile(null);
-                  setUploadNote("");
-                }}
-                aria-label={t(lang, "เอาไฟล์ออก", "Remove file")}
-              >
-                ×
-              </button>
+            <div className="file-card">
+              <div className="file-row">
+                <span>{uploadedMap.fileName}</span>
+                <button
+                  type="button"
+                  className="icon-quiet"
+                  onClick={() => {
+                    sourceFileRef.current = null;
+                    fileHandleRef.current = null;
+                    setCanOverwrite(false);
+                    setUploadedMap(null);
+                    setMergedFile(null);
+                    setUploadNote("");
+                  }}
+                  aria-label={t(lang, "เอาไฟล์ออก", "Remove file")}
+                >
+                  ×
+                </button>
+              </div>
+              <label className="check">
+                <input type="checkbox" checked={autoSave} onChange={(e) => setAutoSave(e.target.checked)} />
+                {t(lang, "บันทึกอัตโนมัติเมื่อสร้างเสร็จ", "Save automatically when generation finishes")}
+              </label>
             </div>
           ) : (
             <div
@@ -679,15 +724,50 @@ export default function StudioApp() {
               onDrop={(e) => {
                 e.preventDefault();
                 setDragOver(false);
-                onMapFile(e.dataTransfer.files?.[0]);
+                void onMapFile(e.dataTransfer.files?.[0]);
               }}
             >
-              <button type="button" onClick={() => fileRef.current?.click()}>
-                {t(lang, "+ วางไฟล์แมป (.rbxlx / .rbxmx)", "+ Drop map file (.rbxlx / .rbxmx)")}
+              <button type="button" onClick={() => void chooseMapFromGesture()}>
+                {t(lang, "+ วางไฟล์แมป (.rbxl / .rbxlx / .rbxm / .rbxmx)", "+ Drop map file (.rbxl / .rbxlx / .rbxm / .rbxmx)")}
               </button>
             </div>
           )}
+          {needsFilePick ? (
+            <button className="pick-file" type="button" onClick={() => void chooseMapFromGesture()}>
+              {t(lang, "เลือกไฟล์แมพ (.rbxl / .rbxlx / .rbxm / .rbxmx)", "Choose map file (.rbxl / .rbxlx / .rbxm / .rbxmx)")}
+            </button>
+          ) : null}
           {uploadNote ? <p className="upload-note">{uploadNote}</p> : null}
+
+          <div className="map-fields">
+            <label>
+              {t(lang, "ชื่อแมพ", "Map name")}
+              <input
+                value={mapName}
+                onChange={(e) => setMapName(e.target.value)}
+                placeholder={t(lang, "เมืองอนาคต", "Cyber City Obby")}
+              />
+            </label>
+            <label>
+              {t(lang, "Prompt สร้างแมพ / แนวทางของแมพ", "Map creation prompt / direction")}
+              <textarea
+                value={prompt}
+                onChange={(e) => setPrompt(e.target.value)}
+                placeholder={t(lang, "เช่น Obby ลอยฟ้าในเมืองอนาคต มีจุดเซฟและแสงนีออน", "e.g. A floating Obby through a neon future city")}
+                rows={3}
+              />
+            </label>
+            <div className="style-chips">
+              {["Obby", "RPG แฟนตาซี", "Sci-Fi / อนาคต", "เมือง / RP", "สยองขวัญ", "Tycoon"].map((chip) => (
+                <button key={chip} type="button" className="pill" onClick={() => applyStyleChip(chip)}>
+                  {chip}
+                </button>
+              ))}
+            </div>
+            <button className="primary-export build-map" type="button" onClick={startMapBuild} disabled={!prompt.trim() || running}>
+              {t(lang, "สร้างแมพ", "Build map")}
+            </button>
+          </div>
 
           <BotAssistant
             ref={botRef}
@@ -697,8 +777,10 @@ export default function StudioApp() {
             mapSummary={uploadedMap ? `${uploadedMap.fileName} ${JSON.stringify(uploadedMap.summary)}` : ""}
             prefsEpoch={prefsEpoch}
             onBotName={(name) => setBotName(cleanBotName(name))}
-            onConnectCommand={connectStudio}
+            onConnectCommand={() => connectStudio(false)}
+            onMapName={(name) => setMapName(name)}
             onMapCommand={(nextPrompt) => {
+              if (quotaPause) return;
               setPrompt(nextPrompt);
               void runWorkflow(nextPrompt);
             }}
@@ -706,27 +788,56 @@ export default function StudioApp() {
         </section>
 
         <section className="zone zone-pipeline" aria-label={t(lang, "ทีม AI", "AI team")}>
-          <ol className="pipeline">
-            {pipeline.map((stage, index) => (
-              <li key={stage.id} className={activeStage === stage.id ? "active" : ""}>
-                <span>{lang === "th" ? stage.th : stage.en}</span>
-                {index < pipeline.length - 1 ? <b aria-hidden>→</b> : null}
-              </li>
-            ))}
+          <ol className="pipeline role-pipeline">
+            {AGENT_ORDER.map((id) => {
+              const meta = AGENT_META[id];
+              const status = statuses[id];
+              return (
+                <li key={id} className={`${status === "running" || status === "waiting" ? "active" : ""} ${selected === id ? "selected" : ""}`}>
+                  <button type="button" onClick={() => setSelected(id)}>
+                    <span>{lang === "th" ? meta.titleTh : meta.titleEn}</span>
+                    <em className={`studio-badge ${meta.studio}`}>{meta.studio === "grok" ? "Grok" : "Codex"}</em>
+                    <em className="quota-tag">{meta.critical ? t(lang, "สำคัญ", "Critical") : t(lang, "ไม่ใช้โควต้า · งานเสริม", "No quota · supporting")}</em>
+                  </button>
+                </li>
+              );
+            })}
           </ol>
+          {selected && selectedMeta ? (
+            <div className="role-detail">
+              <header>
+                <strong>{lang === "th" ? selectedMeta.titleTh : selectedMeta.titleEn}</strong>
+                <em className={`studio-badge ${selectedMeta.studio}`}>{selectedMeta.studio === "grok" ? "Grok" : "Codex"}</em>
+              </header>
+              <p>{lang === "th" ? selectedMeta.roleTh : selectedMeta.roleEn}</p>
+              {selectedOutput ? (
+                <>
+                  <p>{selectedOutput.summary}</p>
+                  <pre>{JSON.stringify(selectedOutput.json, null, 2)}</pre>
+                </>
+              ) : (
+                <p className="muted">{t(lang, "ยังไม่มีผลลัพธ์ของบทบาทนี้", "This role has no output yet")}</p>
+              )}
+            </div>
+          ) : null}
         </section>
 
         <section className="zone zone-preview">
           <div className="viewport">
-            <MapPreview map={artifacts?.map ?? null} lang={lang} />
+            <MapPreview map={artifacts?.map ?? uploadedMap?.preview ?? null} lang={lang} />
             <p className="viewport-hint">{t(lang, "ลากเพื่อหมุน", "Drag to rotate")}</p>
           </div>
           <div className="export-bar">
-            <button className="primary-export" type="button" onClick={exportPrimary} disabled={!artifacts || pushing}>
-              {studioConnected
-                ? t(lang, "ส่งเข้า Roblox Studio", "Send to Roblox Studio")
-                : t(lang, "ดาวน์โหลดแมปที่แก้ไข", "Download edited map")}
+            <button className="primary-export" type="button" onClick={exportPrimary} disabled={!artifacts || saving}>
+              {canOverwrite && mergedFile
+                ? t(lang, "บันทึกทับไฟล์เดิม", "Save over original file")
+                : t(lang, "ดาวน์โหลดไฟล์ใหม่", "Download new file")}
             </button>
+            {canOverwrite && mergedFile ? (
+              <button className="secondary-export" type="button" onClick={downloadUpdatedMap} disabled={!artifacts}>
+                {t(lang, "ดาวน์โหลดไฟล์ใหม่", "Download new file")}
+              </button>
+            ) : null}
             <div className="export-more">
               <button
                 type="button"
@@ -744,13 +855,10 @@ export default function StudioApp() {
                     disabled={!artifacts}
                     onClick={() => {
                       setExportMenu(false);
-                      if (studioConnected) downloadUpdatedMap();
-                      else void pushToStudio();
+                      downloadUpdatedMap();
                     }}
                   >
-                    {studioConnected
-                      ? t(lang, "ดาวน์โหลดแมปที่แก้ไข", "Download edited map")
-                      : t(lang, "ส่งเข้า Roblox Studio", "Send to Roblox Studio")}
+                    {t(lang, "ดาวน์โหลดไฟล์ใหม่", "Download new file")}
                   </button>
                   <button
                     type="button"
@@ -765,17 +873,25 @@ export default function StudioApp() {
               ) : null}
             </div>
           </div>
+          {artifacts ? (
+            <p className="support-note">{t(lang, "ไม่ใช้โควต้า · งานเสริม — แพ็กไฟล์ XML/binary ในเครื่อง", "No quota · supporting task — local XML/binary packaging")}</p>
+          ) : null}
           {syncNote ? <p className="sync-note">{syncNote}</p> : null}
         </section>
       </main>
 
       {artifacts ? (
         <div className="mobile-export">
-          <button className="primary-export" type="button" onClick={exportPrimary} disabled={pushing}>
-            {studioConnected
-              ? t(lang, "ส่งเข้า Roblox Studio", "Send to Roblox Studio")
-              : t(lang, "ดาวน์โหลดแมปที่แก้ไข", "Download edited map")}
+          <button className="primary-export" type="button" onClick={exportPrimary} disabled={saving}>
+            {canOverwrite && mergedFile
+              ? t(lang, "บันทึกทับไฟล์เดิม", "Save over original file")
+              : t(lang, "ดาวน์โหลดไฟล์ใหม่", "Download new file")}
           </button>
+          {canOverwrite && mergedFile ? (
+            <button className="secondary-export" type="button" onClick={downloadUpdatedMap}>
+              {t(lang, "ดาวน์โหลดไฟล์ใหม่", "Download new file")}
+            </button>
+          ) : null}
         </div>
       ) : null}
 
@@ -846,26 +962,6 @@ export default function StudioApp() {
             />
 
             <section>
-              <h3>{t(lang, "สะพาน Roblox Studio", "Roblox Studio bridge")}</h3>
-              <label>
-                Bridge URL
-                <input value={bridgePrefs.url} onChange={(e) => setBridgePrefs({ ...bridgePrefs, url: e.target.value })} />
-              </label>
-              <label>
-                Sync Token
-                <input
-                  value={bridgePrefs.token}
-                  onChange={(e) => setBridgePrefs({ ...bridgePrefs, token: e.target.value })}
-                  placeholder={t(lang, "วางโทเคนจากหน้าต่าง bridge", "Paste the token from the bridge window")}
-                />
-              </label>
-              <button type="button" onClick={() => void testBridge()} disabled={testingBridge}>
-                {testingBridge ? t(lang, "กำลังทดสอบ...", "Testing...") : t(lang, "ทดสอบการเชื่อมต่อ", "Test connection")}
-              </button>
-              {bridgeNote ? <p className="muted">{bridgeNote}</p> : null}
-            </section>
-
-            <section>
               <h3>{t(lang, "ประวัติการรันและสคริปต์", "Run history and scripts")}</h3>
               {timeline.length ? (
                 <ol className="timeline">
@@ -905,27 +1001,7 @@ export default function StudioApp() {
         </div>
       ) : null}
 
-      {connectSheet ? (
-        <div className="sheet-back" onClick={() => setConnectSheet(false)}>
-          <div className="bottom-sheet" onClick={(e) => e.stopPropagation()}>
-            <header>
-              <h2>{t(lang, "เชื่อมต่อ Roblox Studio", "Connect Roblox Studio")}</h2>
-              <button className="icon-quiet" type="button" onClick={() => setConnectSheet(false)} aria-label={t(lang, "ปิด", "Close")}>×</button>
-            </header>
-            <p>{t(lang, "เปิด Bridge บนเครื่องนี้ แล้วระบบจะเชื่อมต่อให้อัตโนมัติ", "Start the Bridge on this computer and the app will connect automatically.")}</p>
-            <button
-              className="primary-export"
-              type="button"
-              onClick={() => {
-                downloadBridgeKit();
-                void speakConnect();
-              }}
-            >
-              {t(lang, "เปิด Bridge และเชื่อมต่อ", "Open Bridge and connect")}
-            </button>
-          </div>
-        </div>
-      ) : null}
+      {toast ? <div className="toast" role="status">{toast}</div> : null}
     </div>
   );
 }
@@ -1003,8 +1079,33 @@ function SettingsModal({
           <p className="muted">
             {t(
               lang,
-              "Grok รับ Director, Designer, Architect, 3D, VFX และคำตอบของ NOVA · Codex รับ Luau Scripter และ QA",
-              "Grok handles Director, Designer, Architect, 3D, VFX, and NOVA replies. Codex handles the Luau Scripter and QA.",
+              "โหมดเริ่มต้น: Grok รับผู้กำกับ วางผัง ฉาก 3D แสง และทดสอบการเล่น · Codex รับสร้างแมพ แอนิเมชั่น สคริปต์ หาบัค แก้บัค และแพ็กไฟล์",
+              "Default mode: Grok handles direction, layout, 3D art, lighting, and playtest. Codex handles building, animation, scripts, bug hunting, fixes, and packaging.",
+            )}
+          </p>
+          <label>
+            {t(lang, "โมเดล Codex สำหรับงานสำคัญ", "Codex model for critical steps")}
+            <select
+              value={draft.astraModel}
+              onChange={(e) => setDraft({ ...draft, astraModel: e.target.value })}
+            >
+              <option value="gpt-6.3-astra">{ASTRA_LABEL} (gpt-6.3-astra)</option>
+              <option value="codex-mini-latest">codex-mini-latest</option>
+            </select>
+          </label>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={draft.pauseOnQuota}
+              onChange={(e) => setDraft({ ...draft, pauseOnQuota: e.target.checked })}
+            />
+            {t(lang, "หยุดทันทีเมื่อโควต้า GPT 6.3 Astra เต็ม และไม่ลดรุ่นโมเดล", "Pause immediately when GPT 6.3 Astra quota is exhausted, without downgrading the model")}
+          </label>
+          <p className="muted">
+            {t(
+              lang,
+              "งานสำคัญต้องใช้ Grok หรือ GPT 6.3 Astra · งานเสริม เช่น แพ็กไฟล์ในเครื่อง ใช้ป้าย ไม่ใช้โควต้า · งานเสริม",
+              "Critical steps need Grok or GPT 6.3 Astra. Supporting tasks such as local packaging use the No quota badge.",
             )}
           </p>
           <div className="modal-grid">
@@ -1159,7 +1260,7 @@ function SettingsModal({
             className="primary"
             type="button"
             onClick={() => {
-              onChange(draft);
+              onChange(draft.coopPreset ? applyGrokCodexCoop(draft) : draft);
               onClose();
             }}
           >
@@ -1179,4 +1280,9 @@ function SettingsModal({
 
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function safeDownloadName(value: string) {
+  const cleaned = value.replace(/[^\p{L}\p{M}\p{N}._-]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 48);
+  return cleaned || "studio-flow-map";
 }

@@ -43,12 +43,14 @@ export default function FlowBoard({ lang, statuses, enabled, providers, selected
       const box = root.getBoundingClientRect();
       const order: AgentId[] = [
         "director",
-        "designer",
-        "architect",
-        "modeler",
+        "planner",
+        "artist",
         "vfx",
+        "builder",
+        "animator",
         "scripter",
-        "qa",
+        "hunter",
+        "playtester",
         "packager",
       ];
       const next: string[] = [];
@@ -131,14 +133,16 @@ function roleLines(id: AgentId, lang: Lang) {
   const text = lang === "th" ? AGENT_META[id].shortTh : AGENT_META[id].shortEn;
   if (lang !== "th") return text;
   const breaks: Partial<Record<AgentId, string>> = {
-    architect: "ออกแบบ\nโครงสร้างแมพ",
-    modeler: "สร้างโมเดล\n3 มิติ",
-    scripter: "เขียนโค้ด\nระบบเกม",
-    qa: "ตรวจบั๊ก/\nความเร็ว",
-    packager: "แพ็กไฟล์\nส่งเข้า Roblox",
-    vfx: "ใส่แสงและ\nเอฟเฟก",
-    designer: "ออกแบบธีม\nและวิธีเล่น",
-    director: "วางแผนและ\nแบ่งงาน",
+    director: "ผู้กำกับและ\nออกแบบเกม",
+    planner: "วางผังและ\nโครงสร้าง",
+    artist: "ออกแบบฉากและ\nโมเดล 3D",
+    vfx: "เอฟเฟกต์\nและแสง",
+    builder: "สร้างโครงสร้าง\nในแมพ",
+    animator: "แอนิเมชั่น\nและท่าทาง",
+    scripter: "เขียนสคริปต์\nระบบเกม",
+    hunter: "คนเทส\nหาบัค",
+    playtester: "คนทดสอบ\nการเล่น",
+    packager: "คนแก้บัคและ\nแพ็กไฟล์",
   };
   return breaks[id] ?? text;
 }

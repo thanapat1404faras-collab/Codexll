@@ -1,5 +1,5 @@
-import { defaultSettings } from "./catalog";
-import type { AppSettings } from "./types";
+import { applyGrokCodexCoop, defaultSettings, PIPELINE_REV } from "./catalog";
+import type { AgentId, AppSettings } from "./types";
 
 const SETTINGS_KEY = "roblox-ai-studio-flow:settings";
 const CACHE_KEY = "roblox-ai-studio-flow:cache";
@@ -15,15 +15,24 @@ export function loadSettings(): AppSettings {
     if (parsed.global?.provider && parsed.global.apiKey && !providerKeys[parsed.global.provider]) {
       providerKeys[parsed.global.provider] = parsed.global.apiKey;
     }
-    return {
+    const enabled = { ...base.enabled };
+    for (const id of Object.keys(enabled) as AgentId[]) {
+      if (typeof parsed.enabled?.[id] === "boolean") enabled[id] = parsed.enabled[id]!;
+    }
+    const merged: AppSettings = {
       ...base,
       ...parsed,
       global: { ...base.global, ...parsed.global },
-      enabled: { ...base.enabled, ...parsed.enabled },
+      enabled,
       perAgent: parsed.perAgent ?? {},
       providerKeys,
       coopPreset: Boolean(parsed.coopPreset),
+      pipelineRev: Number(parsed.pipelineRev) || 0,
+      astraModel: parsed.astraModel?.trim() || base.astraModel,
+      pauseOnQuota: parsed.pauseOnQuota !== false,
     };
+    if (merged.pipelineRev !== PIPELINE_REV) return applyGrokCodexCoop(merged);
+    return merged;
   } catch {
     return defaultSettings();
   }

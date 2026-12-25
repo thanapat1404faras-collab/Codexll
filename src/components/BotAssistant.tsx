@@ -9,13 +9,16 @@ import {
   botSystemPrompt,
   cleanBotName,
   demoBotReply,
+  extractMapName,
   extractMapPrompt,
+  extractSpokenMapName,
   findWakeCommand,
   isConnectCommand,
   isMapCommand,
   loadBotPrefs,
   saveBotPrefs,
   stripMapPrompt,
+  stripSpokenMapName,
   type BotPrefs,
   type BotVoiceId,
 } from "@/lib/botVoice";
@@ -44,6 +47,7 @@ type Props = {
   prefsEpoch?: number;
   onBotName: (name: string) => void;
   onMapCommand: (prompt: string) => void;
+  onMapName: (name: string) => void;
   onConnectCommand: () => Promise<string>;
 };
 
@@ -53,7 +57,7 @@ export type BotAssistantHandle = {
 };
 
 const BotAssistant = forwardRef<BotAssistantHandle, Props>(function BotAssistant(
-  { lang, settings, botName, mapSummary, prefsEpoch = 0, onBotName, onMapCommand, onConnectCommand },
+  { lang, settings, botName, mapSummary, prefsEpoch = 0, onBotName, onMapCommand, onMapName, onConnectCommand },
   ref,
 ) {
   const [prefs, setPrefs] = useState<BotPrefs>({
@@ -311,8 +315,18 @@ const BotAssistant = forwardRef<BotAssistantHandle, Props>(function BotAssistant
       await reply(spoken, true);
       return;
     }
-    let spoken = demoBotReply(botName, clean, lang, mapReady);
-    let mapPrompt = isMapCommand(clean) ? clean : "";
+    const spokenName = extractSpokenMapName(clean);
+    if (spokenName) onMapName(spokenName);
+    const remainder = spokenName ? stripSpokenMapName(clean) : clean;
+    if (spokenName && !remainder) {
+      await reply(
+        t(lang, `ตั้งชื่อแมพเป็น ${spokenName} แล้วค่ะ`, `The map name is now ${spokenName}.`),
+        true,
+      );
+      return;
+    }
+    let spoken = demoBotReply(botName, remainder || clean, lang, mapReady);
+    let mapPrompt = isMapCommand(remainder || clean) ? remainder || clean : "";
     const cfg = resolveProvider(settings, "director");
     if (cfg.provider !== "demo") {
       try {
@@ -322,12 +336,14 @@ const BotAssistant = forwardRef<BotAssistantHandle, Props>(function BotAssistant
           user: clean,
           maxTokens: 220,
         });
+        const extractedName = extractMapName(live.text);
         const extracted = extractMapPrompt(live.text);
         spoken = stripMapPrompt(live.text) || spoken;
+        if (extractedName) onMapName(extractedName);
         if (extracted) mapPrompt = extracted;
-        else if (isMapCommand(clean)) mapPrompt = clean;
+        else if (isMapCommand(remainder || clean)) mapPrompt = remainder || clean;
       } catch {
-        spoken = demoBotReply(botName, clean, lang, mapReady);
+        spoken = demoBotReply(botName, remainder || clean, lang, mapReady);
       }
     }
     await reply(spoken, true);

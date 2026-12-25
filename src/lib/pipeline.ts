@@ -1,7 +1,7 @@
 import { auditBundle } from "./audit";
 import { AGENT_META, keyForProvider, routeModel, SYSTEM_PROMPTS } from "./catalog";
-import { buildScripts, commandBarInstaller, modelBuilderScript, vfxSource } from "./luau";
-import { buildMap, detectTheme, themeSlug, themeTitle } from "./maps";
+import { buildAnimationScripts, buildScripts, commandBarInstaller, modelBuilderScript, vfxSource } from "./luau";
+import { buildMap, detectTheme, themeTitle } from "./maps";
 import { buildRbxmx } from "./rbxmx";
 import { compactJson, estimateTokens } from "./tokens";
 import type {
@@ -94,38 +94,50 @@ function demoJson(
         title,
         theme,
         goal: prompt.slice(0, 140),
-        constraints: { parts: 120, tokenMode: "compact-json" },
+        rules: ["อ่านเส้นทางได้ทันที", "มีจุดเกิดและจุดหมาย"],
+        loop: theme === "cyber" ? "drive-deliver-return" : theme === "dungeon" ? "explore-survive-boss" : "jump-checkpoint-finish",
+        winCondition: theme === "dungeon" ? "defeat boss core" : "reach finish pad",
         zones,
         existingMap: existing?.fileName ?? null,
       };
     }
-    case "designer":
+    case "planner":
       return {
-        loop: theme === "cyber" ? "drive-deliver-return" : theme === "dungeon" ? "explore-survive-boss" : "jump-checkpoint-finish",
-        winCondition: theme === "dungeon" ? "defeat boss core" : "reach finish pad",
         zones: (prior.zones as string[] | undefined)?.map((id) => ({ id, name: id, purpose: "progress" })) ?? [],
-        progression: ["spawn", "mid", "goal"],
-      };
-    case "architect":
-      return {
-        hierarchy: `Workspace/${title.replace(/\s/g, "")}`,
         spawn: theme === "cyber" ? [-52, 3, 0] : theme === "dungeon" ? [-32, 3, 0] : [0, 4, 0],
-        landmarks: [{ name: "Goal", pos: theme === "fantasy" ? [108, 16, 0] : [30, 4, 0] }],
-        partBudget: parts,
+        routes: ["spawn", "mid", "goal"],
+        scale: "readable",
       };
-    case "modeler":
+    case "artist":
       return {
-        assets: [
-          { name: "HeroProp", kind: "procedural-part", notes: "built from Parts" },
-          { name: "Landmark", kind: "neon-accent", notes: "readable silhouette" },
+        style: theme,
+        palette: theme === "cyber" ? ["#55e6ff", "#1b2430"] : theme === "dungeon" ? ["#c45c26", "#2a211c"] : ["#c9b6ff", "#7dcea0"],
+        props: [
+          { name: "HeroProp", notes: "built from Parts" },
+          { name: "Landmark", notes: "readable silhouette" },
         ],
-        builderHint: "Use anchored Parts + Neon trim",
+        mood: title,
       };
     case "vfx":
       return {
         mood: theme,
         effects: ["ParticleEmitter", "PointLight", "Atmosphere", "BloomEffect", "ColorCorrectionEffect"],
         lightingNotes: "Readable gameplay lighting with themed fog",
+      };
+    case "builder":
+      return {
+        hierarchy: `Workspace/AI_Generated_Map`,
+        parts: [{ name: "SpawnPad", pos: [0, 1, 0], size: [12, 1, 12] }],
+        notes: `${parts} planned parts`,
+      };
+    case "animator":
+      return {
+        rigs: ["Motor6D", "AnimationController"],
+        clips: [
+          { name: "IdleBob", kind: "Tween" },
+          { name: "GateSwing", kind: "Keyframe" },
+        ],
+        movers: ["TweenService"],
       };
     case "scripter":
       return {
@@ -136,33 +148,44 @@ function demoJson(
         ],
         count: scripts,
       };
-    case "qa":
-      return { ok: true, issues: [], checks: ["syntax", "part-count", "api"] };
+    case "hunter":
+      return { ok: true, issues: [], checks: ["syntax", "part-count", "overlap", "performance"] };
+    case "playtester":
+      return { fun: true, bottlenecks: [], notes: `เส้นทางของ ${title} อ่านง่ายและมีจุดหมายชัด` };
     default:
-      return { ready: true, export: ["rbxmx", "command-bar"] };
+      return {
+        fixed: [],
+        ready: true,
+        export: ["rbxl", "rbxlx"],
+        folders: ["AI_Generated_Map", "AI_VFX", "AI_Scripts", "AI_Animations"],
+      };
   }
 }
 
 function demoSummary(agent: AgentId, lang: Lang, title: string, theme: string, parts: number) {
   const th: Record<AgentId, string> = {
-    director: `แตกงานเป็นพิมพ์เขียว “${title}” ธีม ${theme} และล็อกงบ Token แบบ JSON สั้น`,
-    designer: `กำหนดลูปเกม โซน และเงื่อนไขชนะของแมพ ${title}`,
-    architect: `วางเลย์เอาต์ ${parts} พาร์ต พร้อมจุดเกิดและจุดสังเกตใน Workspace`,
-    modeler: `สร้างแอสเซ็ต 3D แบบ procedural พร้อมสคริปต์ Part/Mesh สำหรับ Studio`,
-    vfx: `ใส่พาร์ติเคิล แสง Atmosphere และ Bloom ให้เข้ากับธีม ${theme}`,
-    scripter: `เขียน ServerScript / LocalScript / ModuleScript สำหรับกลไกแมพ`,
-    qa: `ตรวจไวยากรณ์ จำนวนพาร์ต และ API แล้ว ผ่านเกณฑ์ส่งออก`,
-    packager: `แพ็กไฟล์ .rbxmx และสคริปต์ Command Bar พร้อมลากเข้า Roblox Studio`,
+    director: `วางคอนเซปต์ ธีม และกติกาของแมพ “${title}”`,
+    planner: `วางโซน จุดสปอว์น และเส้นทางของแมพ ${title}`,
+    artist: `ออกแบบสไตล์ฉาก โมเดล และโทนสีของแมพ ${title}`,
+    vfx: `ออกแบบเอฟเฟกต์ แสง และบรรยากาศธีม ${theme}`,
+    builder: `สร้างโครงสร้าง ${parts} พาร์ตลงใน Workspace`,
+    animator: `สร้างแอนิเมชั่น ท่าทาง และการเคลื่อนไหวของแมพ`,
+    scripter: `เขียนสคริปต์ Luau ระบบเกมและอีเวนต์`,
+    hunter: `ตรวจหาบัค โค้ด พาร์ทชนกัน และ Performance แล้ว`,
+    playtester: `ทดสอบความสนุกและจุดติดขัดของแมพ ${title}`,
+    packager: `แก้บัคแล้วแพ็กไฟล์ .rbxl / .rbxlx พร้อมโฟลเดอร์ AI_Animations`,
   };
   const en: Record<AgentId, string> = {
-    director: `Split the brief into a compact “${title}” blueprint (${theme}) and locked a JSON token budget.`,
-    designer: `Defined the gameplay loop, zones, and win condition for ${title}.`,
-    architect: `Laid out ${parts} parts with spawn and landmarks in Workspace.`,
-    modeler: `Generated procedural 3D assets and a Part/Mesh builder script.`,
-    vfx: `Added particles, lights, Atmosphere, and Bloom for the ${theme} theme.`,
-    scripter: `Wrote ServerScript, LocalScript, and ModuleScript gameplay code.`,
-    qa: `Audited syntax, part count, and Roblox API usage. Ready to export.`,
-    packager: `Packed a .rbxmx file and Command Bar installer for Roblox Studio.`,
+    director: `Set the concept, theme, and rules for “${title}”.`,
+    planner: `Planned zones, spawn, and routes for ${title}.`,
+    artist: `Designed scenery, models, and color for ${title}.`,
+    vfx: `Designed effects, lighting, and atmosphere for the ${theme} theme.`,
+    builder: `Built ${parts} parts into Workspace.`,
+    animator: `Built animation, poses, and movement for the map.`,
+    scripter: `Wrote Luau gameplay systems and events.`,
+    hunter: `Checked for bugs, broken code, overlapping parts, and performance.`,
+    playtester: `Playtested fun and friction on ${title}.`,
+    packager: `Fixed bugs and packed a .rbxl / .rbxlx file with AI_Animations.`,
   };
   return lang === "th" ? th[agent] : en[agent];
 }
@@ -173,12 +196,12 @@ export function assembleArtifacts(
   outputs: Partial<Record<AgentId, AgentOutput>>,
   model3dUrl?: string,
   model3dNote?: string,
+  mapName?: string,
 ): ArtifactBundle {
   const theme = detectTheme(prompt);
-  const title =
-    (outputs.director?.json.title as string | undefined) || themeTitle(theme, lang);
-  const map = buildMap(theme, themeSlug(theme));
-  const scripts = buildScripts(map, theme);
+  const title = mapName?.trim() || (outputs.director?.json.title as string | undefined) || themeTitle(theme, lang);
+  const map = buildMap(theme, title);
+  const scripts = [...buildScripts(map, theme), ...buildAnimationScripts(map, theme)];
   const vfx = vfxSource(map, theme);
   const modelScript = modelBuilderScript(map);
   const qa = auditBundle(map, scripts);
@@ -189,10 +212,10 @@ export function assembleArtifacts(
     prompt,
     theme,
     blueprint: outputs.director?.json ?? {},
-    design: outputs.designer?.json ?? {},
-    layout: outputs.architect?.json ?? {},
+    design: outputs.artist?.json ?? {},
+    layout: outputs.planner?.json ?? {},
     map,
-    modelNotes: outputs.modeler?.summary ?? "",
+    modelNotes: outputs.builder?.summary ?? outputs.artist?.summary ?? "",
     modelScript,
     vfxScript: vfx,
     scripts,

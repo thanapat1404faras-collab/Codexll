@@ -8,17 +8,21 @@ import type {
   TokenMode,
 } from "./types";
 
-export const GROK_COOP_AGENTS: AgentId[] = ["director", "designer", "architect", "modeler", "vfx"];
-export const CODEX_COOP_AGENTS: AgentId[] = ["scripter", "qa"];
+export const GROK_COOP_AGENTS: AgentId[] = ["director", "planner", "artist", "vfx", "playtester"];
+export const CODEX_COOP_AGENTS: AgentId[] = ["builder", "animator", "scripter", "hunter", "packager"];
+export const PIPELINE_REV = 3;
+export { ASTRA_MODEL } from "./quota";
 
 export const AGENT_ORDER: AgentId[] = [
   "director",
-  "designer",
-  "architect",
-  "modeler",
+  "planner",
+  "artist",
   "vfx",
+  "builder",
+  "animator",
   "scripter",
-  "qa",
+  "hunter",
+  "playtester",
   "packager",
 ];
 
@@ -27,17 +31,19 @@ export const DEPARTMENTS: {
   agents: AgentId[];
   gate?: "G0" | "G1" | "G2";
 }[] = [
-  { id: "plan", agents: ["director", "designer"] },
-  { id: "design", agents: ["architect"], gate: "G0" },
-  { id: "art", agents: ["modeler", "vfx"], gate: "G1" },
-  { id: "code", agents: ["scripter"] },
-  { id: "verify", agents: ["qa", "packager"], gate: "G2" },
+  { id: "plan", agents: ["director"] },
+  { id: "design", agents: ["planner"], gate: "G0" },
+  { id: "art", agents: ["artist", "vfx"], gate: "G1" },
+  { id: "code", agents: ["builder", "animator", "scripter"] },
+  { id: "verify", agents: ["hunter", "playtester", "packager"], gate: "G2" },
 ];
 
 export const AGENT_META: Record<
   AgentId,
   {
     dept: DepartmentId;
+    studio: "grok" | "codex";
+    critical: boolean;
     titleTh: string;
     titleEn: string;
     roleTh: string;
@@ -51,99 +57,143 @@ export const AGENT_META: Record<
 > = {
   director: {
     dept: "plan",
-    titleTh: "Studio Director",
-    titleEn: "Studio Director",
-    roleTh: "แตกพรอมต์เป็นพิมพ์เขียว JSON สั้น ประสานงาน และคุมงบ Token",
-    roleEn: "Turns the prompt into a compact JSON blueprint, coordinates handoffs, and enforces the token budget.",
-    shortTh: "วางแผนและแบ่งงาน",
-    shortEn: "Plans and splits the work",
-    doingTh: "กำลังวางแผนและแบ่งงาน...",
-    doingEn: "Planning and splitting the work...",
-    budget: { eco: 420, balanced: 700, quality: 1100 },
+    studio: "grok",
+    critical: true,
+    titleTh: "ผู้กำกับและออกแบบเกม",
+    titleEn: "Director & Game Designer",
+    roleTh: "วางคอนเซปต์ ธีม แนวทางแมพ และกติกาเกม",
+    roleEn: "Sets the concept, theme, map direction, and game rules.",
+    shortTh: "คอนเซปต์และกติกา",
+    shortEn: "Concept and rules",
+    doingTh: "กำลังวางคอนเซปต์และกติกาเกม...",
+    doingEn: "Setting the concept and game rules...",
+    budget: { eco: 360, balanced: 620, quality: 960 },
   },
-  designer: {
-    dept: "plan",
-    titleTh: "Game Designer",
-    titleEn: "Game Designer",
-    roleTh: "กำหนดธีมแมพ ลูปเกม โซน และลำดับความคืบหน้า",
-    roleEn: "Defines map theme, gameplay loop, zones, and progression.",
-    shortTh: "ออกแบบธีมและวิธีเล่น",
-    shortEn: "Designs theme and gameplay",
-    doingTh: "กำลังออกแบบธีมและวิธีเล่น...",
-    doingEn: "Designing the theme and gameplay...",
-    budget: { eco: 380, balanced: 640, quality: 1000 },
-  },
-  architect: {
+  planner: {
     dept: "design",
-    titleTh: "Map Architect",
-    titleEn: "Map Architect",
-    roleTh: "ออกแบบเลย์เอาต์ พิกัด จุดสังเกต และลำดับชั้น Workspace",
-    roleEn: "Designs spatial layout, coordinates, landmarks, and the Roblox Workspace hierarchy.",
-    shortTh: "ออกแบบโครงสร้างแมพ",
-    shortEn: "Designs the map layout",
-    doingTh: "กำลังออกแบบโครงสร้างแมพ...",
-    doingEn: "Designing the map layout...",
-    budget: { eco: 520, balanced: 860, quality: 1300 },
+    studio: "grok",
+    critical: true,
+    titleTh: "วางผังและโครงสร้าง",
+    titleEn: "Level & Structure Planner",
+    roleTh: "วางโซน จุดสปอว์น เส้นทาง และสัดส่วนโครงสร้างหลัก",
+    roleEn: "Plans zones, spawn points, routes, and the main structure.",
+    shortTh: "โซนและเส้นทาง",
+    shortEn: "Zones and routes",
+    doingTh: "กำลังวางผังและโครงสร้าง...",
+    doingEn: "Planning zones and structure...",
+    budget: { eco: 320, balanced: 560, quality: 880 },
   },
-  modeler: {
+  artist: {
     dept: "art",
-    titleTh: "3D Model Artist",
-    titleEn: "3D Model Artist",
-    roleTh: "สร้างแอสเซ็ต 3D พร้อมใช้ใน Roblox ทั้งสคริปต์ Part/Mesh และต่อ Meshy/Tripo ได้",
-    roleEn: "Builds Roblox-ready 3D assets with procedural Luau and optional Meshy/Tripo text-to-3D.",
-    shortTh: "สร้างโมเดล 3 มิติ",
-    shortEn: "Builds 3D models",
-    doingTh: "กำลังสร้างโมเดล 3 มิติ...",
-    doingEn: "Building 3D models...",
-    budget: { eco: 560, balanced: 920, quality: 1400 },
+    studio: "grok",
+    critical: true,
+    titleTh: "ออกแบบฉากและโมเดล 3D",
+    titleEn: "3D Art & Environment",
+    roleTh: "ออกแบบสไตล์โมเดล พร็อพ ฉาก และโทนสี",
+    roleEn: "Designs model style, props, scenery, and color tone.",
+    shortTh: "ฉากและโทนสี",
+    shortEn: "Scenery and color",
+    doingTh: "กำลังออกแบบฉากและโมเดล 3D...",
+    doingEn: "Designing scenery and 3D models...",
+    budget: { eco: 340, balanced: 600, quality: 920 },
   },
   vfx: {
     dept: "art",
-    titleTh: "VFX & Lighting",
+    studio: "grok",
+    critical: true,
+    titleTh: "เอฟเฟกต์และแสง",
     titleEn: "VFX & Lighting",
-    roleTh: "สร้าง ParticleEmitter, Beam, Trail, แสง, Atmosphere และโพสต์เอฟเฟกเป็น Luau",
-    roleEn: "Writes ready-to-run Luau for particles, beams, trails, lights, atmosphere, and post effects.",
-    shortTh: "ใส่แสงและเอฟเฟก",
-    shortEn: "Adds lights and effects",
-    doingTh: "กำลังใส่แสงและเอฟเฟก...",
-    doingEn: "Adding lights and effects...",
-    budget: { eco: 480, balanced: 800, quality: 1200 },
+    roleTh: "ออกแบบเอฟเฟกต์ พาร์ติเคิล แสง เงา และบรรยากาศ",
+    roleEn: "Designs effects, particles, light, shadow, and atmosphere.",
+    shortTh: "แสงและบรรยากาศ",
+    shortEn: "Light and atmosphere",
+    doingTh: "กำลังออกแบบเอฟเฟกต์และแสง...",
+    doingEn: "Designing effects and lighting...",
+    budget: { eco: 300, balanced: 520, quality: 820 },
+  },
+  builder: {
+    dept: "code",
+    studio: "codex",
+    critical: true,
+    titleTh: "สร้างโครงสร้างในแมพ",
+    titleEn: "Technical Builder",
+    roleTh: "สร้างพาร์ท โมเดล ตำแหน่ง CFrame และโครงสร้างลงใน Workspace",
+    roleEn: "Builds parts, models, CFrame positions, and Workspace structure.",
+    shortTh: "วางพาร์ทในแมพ",
+    shortEn: "Places map parts",
+    doingTh: "กำลังสร้างโครงสร้างในแมพ...",
+    doingEn: "Building the map structure...",
+    budget: { eco: 280, balanced: 480, quality: 760 },
+  },
+  animator: {
+    dept: "code",
+    studio: "codex",
+    critical: true,
+    titleTh: "แอนิเมชั่นและท่าทาง",
+    titleEn: "Animation & Poses",
+    roleTh: "สร้างระบบแอนิเมชั่น ท่าทางตัวละคร และการเคลื่อนไหว",
+    roleEn: "Builds animation, character poses, and movement systems.",
+    shortTh: "ท่าทางและการเคลื่อนไหว",
+    shortEn: "Poses and motion",
+    doingTh: "กำลังสร้างแอนิเมชั่นและท่าทาง...",
+    doingEn: "Building animations and poses...",
+    budget: { eco: 320, balanced: 560, quality: 880 },
   },
   scripter: {
     dept: "code",
-    titleTh: "Luau Scripter",
+    studio: "codex",
+    critical: true,
+    titleTh: "เขียนสคริปต์ระบบเกม",
     titleEn: "Luau Scripter",
-    roleTh: "เขียน ServerScript, LocalScript และ ModuleScript สำหรับกลไกแมพ",
-    roleEn: "Writes modular ServerScript, LocalScript, and ModuleScript code for map mechanics.",
-    shortTh: "เขียนโค้ดระบบเกม",
-    shortEn: "Writes game scripts",
-    doingTh: "กำลังเขียนโค้ดระบบเกม...",
-    doingEn: "Writing game scripts...",
-    budget: { eco: 780, balanced: 1400, quality: 2200 },
+    roleTh: "เขียนสคริปต์ Luau ระบบเกมและอีเวนต์ทั้งหมด",
+    roleEn: "Writes the Luau gameplay systems and events.",
+    shortTh: "ระบบเกมและอีเวนต์",
+    shortEn: "Gameplay and events",
+    doingTh: "กำลังเขียนสคริปต์ระบบเกม...",
+    doingEn: "Writing gameplay scripts...",
+    budget: { eco: 520, balanced: 980, quality: 1500 },
   },
-  qa: {
+  hunter: {
     dept: "verify",
-    titleTh: "QA & Debugger",
-    titleEn: "QA & Debugger",
-    roleTh: "ตรวจไวยากรณ์ ประสิทธิภาพ จำนวนพาร์ต และความถูกต้องของ Roblox API",
-    roleEn: "Audits Luau syntax, performance, part count, and Roblox API correctness.",
-    shortTh: "ตรวจบั๊ก/ความเร็ว",
-    shortEn: "Checks bugs and speed",
-    doingTh: "กำลังตรวจบั๊กและความเร็ว...",
-    doingEn: "Checking bugs and performance...",
-    budget: { eco: 280, balanced: 480, quality: 800 },
+    studio: "codex",
+    critical: true,
+    titleTh: "คนเทสหาบัค",
+    titleEn: "Bug Hunter / QA",
+    roleTh: "ตรวจสอบหาบัค โค้ดพัง พาร์ทชนกันหรือลอย และเช็ก Performance",
+    roleEn: "Hunts bugs, broken code, overlapping or floating parts, and performance issues.",
+    shortTh: "หาบัคและเช็กความเร็ว",
+    shortEn: "Finds bugs and checks speed",
+    doingTh: "กำลังเทสหาบัค...",
+    doingEn: "Hunting for bugs...",
+    budget: { eco: 180, balanced: 320, quality: 520 },
+  },
+  playtester: {
+    dept: "verify",
+    studio: "grok",
+    critical: true,
+    titleTh: "คนทดสอบการเล่น",
+    titleEn: "Playtester",
+    roleTh: "ทดสอบความสนุก จุดติดขัด และประสบการณ์ผู้เล่น",
+    roleEn: "Checks fun, friction, and the player experience.",
+    shortTh: "ความสนุกและจุดติดขัด",
+    shortEn: "Fun and friction",
+    doingTh: "กำลังทดสอบการเล่น...",
+    doingEn: "Playtesting the map...",
+    budget: { eco: 220, balanced: 380, quality: 600 },
   },
   packager: {
     dept: "verify",
-    titleTh: "Studio Packager",
-    titleEn: "Studio Packager",
-    roleTh: "แพ็กไฟล์ .rbxmx และสคริปต์ Command Bar สำหรับวางใน Roblox Studio",
-    roleEn: "Bundles a downloadable .rbxmx model and a one-click Command Bar installer.",
-    shortTh: "แพ็กไฟล์ส่งเข้า Roblox",
-    shortEn: "Packs files for Roblox",
-    doingTh: "กำลังแพ็กไฟล์ส่งเข้า Roblox...",
-    doingEn: "Packing files for Roblox...",
-    budget: { eco: 80, balanced: 80, quality: 80 },
+    studio: "codex",
+    critical: true,
+    titleTh: "คนแก้บัคและแพ็กไฟล์",
+    titleEn: "Bug Fixer & Packager",
+    roleTh: "แก้บัคที่พบ แล้วแพ็กไฟล์ .rbxl / .rbxlx ให้เปิดเล่นใน Roblox Studio",
+    roleEn: "Fixes the bugs that were found, then packs a .rbxl / .rbxlx file for Roblox Studio.",
+    shortTh: "แก้บัคและแพ็กไฟล์",
+    shortEn: "Fixes bugs and packs the file",
+    doingTh: "กำลังแก้บัคและแพ็กไฟล์...",
+    doingEn: "Fixing bugs and packing the file...",
+    budget: { eco: 160, balanced: 240, quality: 360 },
   },
 };
 
@@ -158,7 +208,7 @@ export const PROVIDERS: {
     id: "openai",
     name: "OpenAI / Codex",
     free: false,
-    models: ["codex-mini-latest", "gpt-4o-mini", "o4-mini", "gpt-4.1-mini"],
+    models: ["gpt-6.3-astra", "codex-mini-latest", "gpt-4o-mini", "o4-mini", "gpt-4.1-mini"],
     keyHint: "sk-...",
   },
   {
@@ -245,19 +295,24 @@ export const TEMPLATES: { id: string; th: string; en: string }[] = [
 
 export const SYSTEM_PROMPTS: Record<AgentId, string> = {
   director:
-    "You are Studio Director of a Roblox map studio. If handoff.existingMap is present, extend that uploaded map and keep its zones. Return ONLY compact JSON: {title, theme, goal, constraints, tokenPlan, zones:string[]}. No markdown.",
-  designer:
-    "You are a Roblox Game Designer. Input is compact JSON. Return ONLY JSON: {loop, winCondition, zones:[{id,name,purpose}], progression:string[]}.",
-  architect:
-    "You are a Roblox Map Architect. Return ONLY JSON: {hierarchy, spawn:[x,y,z], landmarks:[{name,pos}], notes}. Keep part budget under 120.",
-  modeler:
-    "You are a Roblox 3D Model Artist. Return ONLY JSON: {assets:[{name,kind,notes}], builderHint}. Prefer Parts/MeshParts that Roblox Studio can build.",
-  vfx: "You are a Roblox VFX & Lighting Artist. Return ONLY JSON: {mood, effects:string[], lightingNotes}.",
+    "You are Grok, Director and Game Designer for a Roblox map. If handoff.existingMap is present, extend that map. Return ONLY compact JSON: {title, theme, goal, rules:string[], loop, winCondition}. No markdown.",
+  planner:
+    "You are Grok, Level and Structure Planner. Return ONLY JSON: {zones:[{id,name,purpose}], spawn:[x,y,z], routes:string[], scale}. Keep the plan compact.",
+  artist:
+    "You are Grok, 3D Art and Environment designer. Return ONLY JSON: {style, palette:string[], props:[{name,notes}], mood}.",
+  vfx: "You are Grok, VFX and Lighting designer. Return ONLY JSON: {mood, effects:string[], lightingNotes}.",
+  builder:
+    "You are Codex, Technical Builder. Return ONLY JSON: {hierarchy, parts:[{name,pos,size}], notes}. Keep part budget under 120.",
+  animator:
+    "You are Codex, Animation and Poses engineer. Return ONLY JSON: {rigs:string[], clips:[{name,kind}], movers:string[]}. Use Motor6D, Keyframe, Tween, AnimationController.",
   scripter:
-    "You are a Roblox Luau scripter. Return ONLY JSON: {scripts:[{name,className,parent,purpose}]}. Do not include markdown fences.",
-  qa: "You are Roblox QA. Return ONLY JSON: {ok:boolean, issues:string[], checks:string[]}.",
+    "You are Codex, Luau scripter. Return ONLY JSON: {scripts:[{name,className,parent,purpose}]}. Do not include markdown fences.",
+  hunter:
+    "You are Codex, Bug Hunter. Return ONLY JSON: {ok:boolean, issues:string[], checks:string[]}.",
+  playtester:
+    "You are Grok, Playtester. Return ONLY JSON: {fun:boolean, bottlenecks:string[], notes:string}.",
   packager:
-    "You are Studio Packager. Packaging is deterministic; return JSON {ready:true}.",
+    "You are Codex, Bug Fixer and Packager. Return ONLY JSON: {fixed:string[], ready:true, export:[\"rbxl\",\"rbxlx\"], folders:[\"AI_Generated_Map\",\"AI_VFX\",\"AI_Scripts\",\"AI_Animations\"]}.",
 };
 
 export function defaultSettings(): AppSettings {
@@ -265,7 +320,7 @@ export function defaultSettings(): AppSettings {
     AgentId,
     boolean
   >;
-  return {
+  const base: AppSettings = {
     lang: "th",
     tokenMode: "eco",
     tokenBudget: 6000,
@@ -280,12 +335,16 @@ export function defaultSettings(): AppSettings {
     },
     perAgent: {},
     providerKeys: {},
-    coopPreset: false,
+    coopPreset: true,
+    pipelineRev: PIPELINE_REV,
+    astraModel: "gpt-6.3-astra",
+    pauseOnQuota: true,
     enabled,
     meshyKey: "",
     tripoKey: "",
     prefer3d: "auto",
   };
+  return applyGrokCodexCoop(base);
 }
 
 export function routeModel(
@@ -294,11 +353,9 @@ export function routeModel(
   provider: ProviderId,
 ): string {
   if (provider === "demo") return "studio-sim";
-  const heavy = agent === "scripter" || agent === "modeler";
+  const heavy = agent === "scripter" || agent === "builder" || agent === "animator";
   if (provider === "openai") {
-    if (mode === "quality") return heavy ? "codex-mini-latest" : "gpt-4o-mini";
-    if (mode === "balanced") return heavy ? "gpt-4o-mini" : "gpt-4o-mini";
-    return "gpt-4o-mini";
+    return "gpt-6.3-astra";
   }
   if (provider === "grok") {
     if (mode === "quality") return "grok-3";
@@ -354,7 +411,7 @@ export function applyGrokCodexCoop(settings: AppSettings): AppSettings {
   const grokKey = keyForProvider(settings, "grok");
   const openaiKey = keyForProvider(settings, "openai");
   const grokModel = routeModel("director", settings.tokenMode, "grok");
-  const perAgent: Partial<Record<AgentId, ProviderConfig>> = { ...settings.perAgent };
+  const perAgent: Partial<Record<AgentId, ProviderConfig>> = {};
   for (const id of GROK_COOP_AGENTS) {
     perAgent[id] = {
       provider: "grok",
@@ -366,21 +423,16 @@ export function applyGrokCodexCoop(settings: AppSettings): AppSettings {
   for (const id of CODEX_COOP_AGENTS) {
     perAgent[id] = {
       provider: "openai",
-      model: id === "scripter" ? "codex-mini-latest" : routeModel(id, settings.tokenMode, "openai"),
+      model: settings.astraModel?.trim() || "gpt-6.3-astra",
       apiKey: openaiKey,
       baseUrl: "",
     };
   }
-  perAgent.packager = {
-    provider: "grok",
-    model: grokModel,
-    apiKey: grokKey,
-    baseUrl: "",
-  };
   return {
     ...settings,
-    demoForced: false,
+    demoForced: settings.demoForced,
     coopPreset: true,
+    pipelineRev: PIPELINE_REV,
     providerKeys: { ...settings.providerKeys, grok: grokKey, openai: openaiKey },
     global: {
       provider: "grok",
