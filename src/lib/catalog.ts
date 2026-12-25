@@ -38,6 +38,10 @@ export const AGENT_META: Record<
     titleEn: string;
     roleTh: string;
     roleEn: string;
+    shortTh: string;
+    shortEn: string;
+    doingTh: string;
+    doingEn: string;
     budget: Record<TokenMode, number>;
   }
 > = {
@@ -47,6 +51,10 @@ export const AGENT_META: Record<
     titleEn: "Studio Director",
     roleTh: "แตกพรอมต์เป็นพิมพ์เขียว JSON สั้น ประสานงาน และคุมงบ Token",
     roleEn: "Turns the prompt into a compact JSON blueprint, coordinates handoffs, and enforces the token budget.",
+    shortTh: "วางแผนและแบ่งงาน",
+    shortEn: "Plans and splits the work",
+    doingTh: "กำลังวางแผนและแบ่งงาน...",
+    doingEn: "Planning and splitting the work...",
     budget: { eco: 420, balanced: 700, quality: 1100 },
   },
   designer: {
@@ -55,6 +63,10 @@ export const AGENT_META: Record<
     titleEn: "Game Designer",
     roleTh: "กำหนดธีมแมพ ลูปเกม โซน และลำดับความคืบหน้า",
     roleEn: "Defines map theme, gameplay loop, zones, and progression.",
+    shortTh: "ออกแบบธีมและวิธีเล่น",
+    shortEn: "Designs theme and gameplay",
+    doingTh: "กำลังออกแบบธีมและวิธีเล่น...",
+    doingEn: "Designing the theme and gameplay...",
     budget: { eco: 380, balanced: 640, quality: 1000 },
   },
   architect: {
@@ -63,6 +75,10 @@ export const AGENT_META: Record<
     titleEn: "Map Architect",
     roleTh: "ออกแบบเลย์เอาต์ พิกัด จุดสังเกต และลำดับชั้น Workspace",
     roleEn: "Designs spatial layout, coordinates, landmarks, and the Roblox Workspace hierarchy.",
+    shortTh: "ออกแบบโครงสร้างแมพ",
+    shortEn: "Designs the map layout",
+    doingTh: "กำลังออกแบบโครงสร้างแมพ...",
+    doingEn: "Designing the map layout...",
     budget: { eco: 520, balanced: 860, quality: 1300 },
   },
   modeler: {
@@ -71,6 +87,10 @@ export const AGENT_META: Record<
     titleEn: "3D Model Artist",
     roleTh: "สร้างแอสเซ็ต 3D พร้อมใช้ใน Roblox ทั้งสคริปต์ Part/Mesh และต่อ Meshy/Tripo ได้",
     roleEn: "Builds Roblox-ready 3D assets with procedural Luau and optional Meshy/Tripo text-to-3D.",
+    shortTh: "สร้างโมเดล 3 มิติ",
+    shortEn: "Builds 3D models",
+    doingTh: "กำลังสร้างโมเดล 3 มิติ...",
+    doingEn: "Building 3D models...",
     budget: { eco: 560, balanced: 920, quality: 1400 },
   },
   vfx: {
@@ -79,6 +99,10 @@ export const AGENT_META: Record<
     titleEn: "VFX & Lighting",
     roleTh: "สร้าง ParticleEmitter, Beam, Trail, แสง, Atmosphere และโพสต์เอฟเฟกเป็น Luau",
     roleEn: "Writes ready-to-run Luau for particles, beams, trails, lights, atmosphere, and post effects.",
+    shortTh: "ใส่แสงและเอฟเฟก",
+    shortEn: "Adds lights and effects",
+    doingTh: "กำลังใส่แสงและเอฟเฟก...",
+    doingEn: "Adding lights and effects...",
     budget: { eco: 480, balanced: 800, quality: 1200 },
   },
   scripter: {
@@ -87,6 +111,10 @@ export const AGENT_META: Record<
     titleEn: "Luau Scripter",
     roleTh: "เขียน ServerScript, LocalScript และ ModuleScript สำหรับกลไกแมพ",
     roleEn: "Writes modular ServerScript, LocalScript, and ModuleScript code for map mechanics.",
+    shortTh: "เขียนโค้ดระบบเกม",
+    shortEn: "Writes game scripts",
+    doingTh: "กำลังเขียนโค้ดระบบเกม...",
+    doingEn: "Writing game scripts...",
     budget: { eco: 780, balanced: 1400, quality: 2200 },
   },
   qa: {
@@ -95,6 +123,10 @@ export const AGENT_META: Record<
     titleEn: "QA & Debugger",
     roleTh: "ตรวจไวยากรณ์ ประสิทธิภาพ จำนวนพาร์ต และความถูกต้องของ Roblox API",
     roleEn: "Audits Luau syntax, performance, part count, and Roblox API correctness.",
+    shortTh: "ตรวจบั๊ก/ความเร็ว",
+    shortEn: "Checks bugs and speed",
+    doingTh: "กำลังตรวจบั๊กและความเร็ว...",
+    doingEn: "Checking bugs and performance...",
     budget: { eco: 280, balanced: 480, quality: 800 },
   },
   packager: {
@@ -103,6 +135,10 @@ export const AGENT_META: Record<
     titleEn: "Studio Packager",
     roleTh: "แพ็กไฟล์ .rbxmx และสคริปต์ Command Bar สำหรับวางใน Roblox Studio",
     roleEn: "Bundles a downloadable .rbxmx model and a one-click Command Bar installer.",
+    shortTh: "แพ็กไฟล์ส่งเข้า Roblox",
+    shortEn: "Packs files for Roblox",
+    doingTh: "กำลังแพ็กไฟล์ส่งเข้า Roblox...",
+    doingEn: "Packing files for Roblox...",
     budget: { eco: 80, balanced: 80, quality: 80 },
   },
 };

@@ -13,6 +13,13 @@ import {
 } from "lucide-react";
 import FlowBoard from "./FlowBoard";
 import {
+  ConnectGear,
+  StudioConnectModal,
+  StudioStatusBadge,
+  useBridgeHealth,
+  useBridgePrefs,
+} from "./StudioConnect";
+import {
   AGENT_META,
   AGENT_ORDER,
   PROVIDERS,
@@ -34,6 +41,14 @@ import {
   summarizeLive,
 } from "@/lib/pipeline";
 import { loadSettings, readCache, saveSettings, writeCache } from "@/lib/storage";
+import {
+  buildStudioBundle,
+  fetchHealth,
+  isLocalApp,
+  pushBundle,
+  pushLocalFallback,
+  waitForAck,
+} from "@/lib/studioSync";
 import {
   compactJson,
   emptyUsage,
@@ -84,6 +99,14 @@ export default function StudioApp() {
   const [errors, setErrors] = useState<string[]>([]);
   const [tab, setTab] = useState<"preview" | "scripts" | "assets" | "export">("preview");
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [connectOpen, setConnectOpen] = useState(false);
+  const [bridgePrefs, setBridgePrefs] = useBridgePrefs();
+  const bridgeHealth = useBridgeHealth(bridgePrefs);
+  const [testingBridge, setTestingBridge] = useState(false);
+  const [bridgeNote, setBridgeNote] = useState("");
+  const [pushing, setPushing] = useState(false);
+  const [syncNote, setSyncNote] = useState("");
   const [scriptPick, setScriptPick] = useState(0);
   const pausedRef = useRef(false);
   const stopRef = useRef(false);
@@ -328,6 +351,71 @@ export default function StudioApp() {
     setRunning(false);
   }
 
+  async function testBridge() {
+    setTestingBridge(true);
+    setBridgeNote("");
+    try {
+      const health = await fetchHealth(bridgePrefs.url);
+      if (health.studioConnected) {
+        setBridgeNote(t(lang, "เชื่อมต่อแล้ว ทั้งสะพานและปลั๊กอินพร้อม", "Connected. Bridge and plugin are ready."));
+      } else {
+        setBridgeNote(t(lang, "เจอสะพานแล้ว แต่ปลั๊กอินยังไม่ poll — เปิด Studio แล้วใส่ Sync Token ให้ตรงกัน", "Bridge is up, but the plugin is not polling yet. Open Studio and use the same Sync Token."));
+      }
+    } catch {
+      if (isLocalApp()) {
+        setBridgeNote(t(lang, "ยังไม่เจอสะพานที่ 127.0.0.1:4848 ให้เปิด start-bridge ก่อน", "No bridge on 127.0.0.1:4848 yet. Start the bridge first."));
+      } else {
+        setBridgeNote(t(lang, "เบราว์เซอร์ยังต่อ 127.0.0.1:4848 ไม่ได้ เปิด start-bridge บนเครื่องนี้ แล้วอนุญาตการเชื่อมต่อเครื่องท้องถิ่นถ้าเบราว์เซอร์ถาม", "The browser cannot reach 127.0.0.1:4848. Start the bridge on this computer and allow local network access if asked."));
+      }
+    } finally {
+      setTestingBridge(false);
+    }
+  }
+
+  async function pushToStudio() {
+    if (!artifacts) {
+      setSyncNote(t(lang, "รันเวิร์กโฟลว์ก่อนส่งเข้า Studio", "Run the workflow before pushing to Studio."));
+      return;
+    }
+    if (!bridgePrefs.token.trim()) {
+      setConnectOpen(true);
+      setSyncNote(t(lang, "ใส่ Sync Token จากหน้าต่าง bridge ก่อน", "Paste the Sync Token from the bridge window first."));
+      return;
+    }
+    setPushing(true);
+    setSyncNote(t(lang, "กำลังส่งเข้า Roblox Studio...", "Pushing to Roblox Studio..."));
+    const bundle = buildStudioBundle(artifacts);
+    try {
+      let id = bundle.id;
+      try {
+        id = await pushBundle(bridgePrefs.url, bridgePrefs.token.trim(), bundle);
+        const ack = await waitForAck(bridgePrefs.url, bridgePrefs.token.trim(), id);
+        if (!ack.ok) throw new Error(ack.error || "studio_build_failed");
+        const msg = t(
+          lang,
+          `ส่งเข้า Roblox Studio สำเร็จ — สร้าง ${ack.parts} Parts, ${ack.scripts} Scripts, ${ack.vfx} VFX`,
+          `Pushed to Roblox Studio — created ${ack.parts} Parts, ${ack.scripts} Scripts, ${ack.vfx} VFX`,
+        );
+        setSyncNote(msg);
+        pushEvent({ kind: "export", text: msg });
+      } catch (err) {
+        if (!isLocalApp()) throw err;
+        await pushLocalFallback(bridgePrefs.token.trim(), bundle);
+        setSyncNote(t(lang, "ส่งเข้าคิวท้องถิ่นแล้ว รอปลั๊กอินรับงาน", "Queued on the local app. Waiting for the plugin."));
+      }
+    } catch (err) {
+      const msg = t(
+        lang,
+        `ส่งเข้า Studio ไม่สำเร็จ: ${err instanceof Error ? err.message : "error"}`,
+        `Studio push failed: ${err instanceof Error ? err.message : "error"}`,
+      );
+      setSyncNote(msg);
+      setErrors((e) => [...e, msg]);
+    } finally {
+      setPushing(false);
+    }
+  }
+
   function download(filename: string, content: string, type: string) {
     const blob = new Blob([content], { type });
     const url = URL.createObjectURL(blob);
@@ -341,6 +429,28 @@ export default function StudioApp() {
   const selectedMeta = selected ? AGENT_META[selected] : null;
   const selectedOut = selected ? outputs[selected] : undefined;
   const selectedCfg = selected ? resolveProvider(settings, selected) : null;
+  const activeAgents = AGENT_ORDER.filter((id) => statuses[id] === "running" || statuses[id] === "waiting");
+  const doneCount = AGENT_ORDER.filter((id) => statuses[id] === "done" || statuses[id] === "skipped").length;
+  const currentStep = activeAgents[0] ? AGENT_ORDER.indexOf(activeAgents[0]) + 1 : doneCount;
+  const overallStatus = running
+    ? t(lang, `กำลังทำงานขั้นที่ ${Math.max(currentStep, 1)}/8`, `Working on step ${Math.max(currentStep, 1)}/8`)
+    : artifacts
+      ? t(lang, "เสร็จแล้ว", "Finished")
+      : t(lang, "พร้อมรับคำสั่ง", "Ready for a prompt");
+  const providerChip = live
+    ? `${settings.global.provider} · ${settings.global.model}`
+    : t(lang, "โหมดจำลอง (ฟรี)", "Simulation (free)");
+  const tokenChip =
+    settings.tokenMode === "eco"
+      ? t(lang, "โหมดประหยัด Token: สูงสุด", "Token saver: Eco")
+      : settings.tokenMode === "balanced"
+        ? t(lang, "โหมดประหยัด Token: สมดุล", "Token saver: Balanced")
+        : t(lang, "โหมดประหยัด Token: คุณภาพ", "Token saver: Quality");
+  const studioChip =
+    bridgeHealth?.studioConnected && bridgePrefs.token
+      ? t(lang, "Roblox Studio เชื่อมต่อแล้ว", "Roblox Studio connected")
+      : t(lang, "Roblox Studio ยังไม่เชื่อมต่อ", "Roblox Studio not connected");
+  const guideStep = artifacts ? 3 : running ? 2 : 1;
 
   return (
     <div className="studio">
@@ -353,36 +463,99 @@ export default function StudioApp() {
           </div>
         </div>
         <div className="top-pills">
-          <span className={`live-dot ${running ? "on" : ""}`}>{running ? "LIVE" : t(lang, "พร้อม", "READY")}</span>
+          <span className={`live-dot ${running ? "on" : ""}`} title={t(lang, "สถานะทีม AI", "AI team status")}>{running ? "LIVE" : t(lang, "พร้อม", "READY")}</span>
           {(["eco", "balanced", "quality"] as TokenMode[]).map((mode) => (
             <button
               key={mode}
               className={settings.tokenMode === mode ? "pill active" : "pill"}
               onClick={() => updateSettings({ tokenMode: mode })}
               type="button"
+              title={
+                mode === "eco"
+                  ? t(lang, "ใช้ Token น้อยที่สุด เหมาะกับการลองไอเดีย", "Uses the fewest tokens, good for trying ideas")
+                  : mode === "balanced"
+                    ? t(lang, "สมดุลระหว่างความเร็วกับคุณภาพ", "Balances speed and quality")
+                    : t(lang, "ใช้โมเดลแรงขึ้น งานละเอียดขึ้น", "Uses stronger models for more detail")
+              }
             >
               {mode === "eco"
-                ? t(lang, "ประหยัดสูงสุด", "Eco")
+                ? t(lang, "ประหยัด", "Eco")
                 : mode === "balanced"
                   ? t(lang, "สมดุล", "Balanced")
-                  : t(lang, "คุณภาพสูงสุด", "Quality")}
+                  : t(lang, "คุณภาพ", "Quality")}
             </button>
           ))}
-          <span className="pill ghost">{live ? t(lang, "โหมดเชื่อม AI", "Live AI") : t(lang, "โหมดจำลอง", "Demo mode")}</span>
         </div>
         <div className="top-actions">
+          <StudioStatusBadge
+            lang={lang}
+            connected={Boolean(bridgeHealth?.studioConnected && bridgePrefs.token)}
+            bridgeUp={Boolean(bridgeHealth?.ok)}
+          />
+          <button
+            className="icon-btn connect-btn"
+            type="button"
+            onClick={() => setConnectOpen(true)}
+            title={t(lang, "ตั้งค่าปลั๊กอินและสะพาน เพื่อส่งแมพเข้า Roblox Studio", "Set up the plugin and bridge so maps can be pushed into Roblox Studio")}
+          >
+            {t(lang, "เชื่อม Roblox Studio", "Connect Roblox Studio")}
+          </button>
+          <ConnectGear onClick={() => setConnectOpen(true)} />
+          {bridgeHealth?.studioConnected ? (
+            <button
+              className="primary push-btn"
+              type="button"
+              onClick={pushToStudio}
+              disabled={pushing || !artifacts}
+              title={t(lang, "ส่งแมพ โมเดล แสง และสคริปต์ของรอบนี้เข้า Roblox Studio", "Push this run's map, models, lighting, and scripts into Roblox Studio")}
+            >
+              {pushing ? t(lang, "กำลังส่ง...", "Pushing...") : t(lang, "ส่งเข้า Roblox Studio ทันที", "Push to Roblox Studio")}
+            </button>
+          ) : null}
           <button className="icon-btn" type="button" onClick={() => updateSettings({ lang: lang === "th" ? "en" : "th" })}>
             {lang === "th" ? "EN" : "TH"}
           </button>
-          <button className="icon-btn" type="button" onClick={() => setSettingsOpen(true)}>
+          <button
+            className="icon-btn"
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            title={t(lang, "เลือกผู้ให้บริการ AI ใส่คีย์ และตั้งงบ Token", "Choose an AI provider, add a key, and set the token budget")}
+          >
             <Settings2 size={16} />
             {t(lang, "ตั้งค่า AI", "AI settings")}
+          </button>
+          <button className="icon-btn" type="button" onClick={() => setHelpOpen(true)} title={t(lang, "อธิบายว่าแต่ละส่วนทำอะไร", "Explains what each part does")}>
+            {t(lang, "? ปุ่มนี้ทำอะไร", "? What does this do")}
           </button>
         </div>
       </header>
 
+      <div className="step-strip" aria-label={t(lang, "ขั้นตอนใช้งาน", "How to use")}>
+        <span className={guideStep === 1 ? "on" : ""}>1. {t(lang, "พิมพ์ไอเดียแมพ", "Type a map idea")}</span>
+        <b>→</b>
+        <span className={guideStep === 2 ? "on" : ""}>2. {t(lang, "กดรันทีม AI", "Run the AI team")}</span>
+        <b>→</b>
+        <span className={guideStep === 3 ? "on" : ""}>3. {t(lang, "กดส่งเข้า Roblox Studio", "Push into Roblox Studio")}</span>
+      </div>
+
       <div className="workspace">
         <aside className="rail left">
+          <section className="activity-mirror">
+            <h3>{t(lang, "กำลังทำงานอยู่ตอนนี้", "Running right now")}</h3>
+            <p className="stat-title">{overallStatus}</p>
+            {activeAgents.length === 0 ? (
+              <p className="muted">{t(lang, "ยังไม่มีเอเจนต์ที่กำลังทำ", "No agent is working")}</p>
+            ) : (
+              activeAgents.map((id) => (
+                <p key={id} className="now-line"><i />{lang === "th" ? AGENT_META[id].titleTh : AGENT_META[id].titleEn} — {lang === "th" ? AGENT_META[id].doingTh : AGENT_META[id].doingEn}</p>
+              ))
+            )}
+            <div className="chip-row">
+              <span className="chip">{providerChip}</span>
+              <span className="chip">{tokenChip}</span>
+              <span className="chip">{studioChip}</span>
+            </div>
+          </section>
           <section>
             <h3>{t(lang, "โปรเจกต์", "Project")}</h3>
             <p className="stat-title">{artifacts?.title || t(lang, "ยังไม่มีแมพ", "No map yet")}</p>
@@ -406,11 +579,11 @@ export default function StudioApp() {
             <p className="chip">{settings.global.provider} · {settings.global.model}</p>
             <p className="muted">{live ? t(lang, "มีคีย์ในเครื่องนี้", "Keys stay in this browser") : t(lang, "ยังไม่มีคีย์ ใช้โหมดจำลอง", "No key yet, demo mode is on")}</p>
           </section>
-          <section>
-            <h3>{t(lang, "เปิด/ปิดเอเจนต์", "Agent toggles")}</h3>
+          <details className="agent-toggles">
+            <summary>{t(lang, "เปิด/ปิดเอเจนต์ เพื่อประหยัด Token", "Turn agents on or off to save tokens")}</summary>
             <div className="toggle-list">
               {AGENT_ORDER.map((id) => (
-                <label key={id}>
+                <label key={id} title={lang === "th" ? AGENT_META[id].shortTh : AGENT_META[id].shortEn}>
                   <input
                     type="checkbox"
                     checked={settings.enabled[id]}
@@ -422,7 +595,7 @@ export default function StudioApp() {
                 </label>
               ))}
             </div>
-          </section>
+          </details>
         </aside>
 
         <section className="console">
@@ -443,9 +616,15 @@ export default function StudioApp() {
             ))}
           </div>
           <div className="run-row">
-            <button className="primary" type="button" onClick={runWorkflow} disabled={running}>
+            <button
+              className="primary"
+              type="button"
+              onClick={runWorkflow}
+              disabled={running}
+              title={t(lang, "ให้ทีม AI สร้างแมพ โมเดล แสง และสคริปต์จากไอเดียนี้", "Ask the AI team to build the map, models, lighting, and scripts from this idea")}
+            >
               <Play size={15} />
-              {t(lang, "รันเวิร์กโฟลว์", "Run workflow")}
+              {t(lang, "รันทีม AI", "Run AI team")}
             </button>
             <button type="button" onClick={togglePause} disabled={!running}>
               <Pause size={15} />
@@ -480,8 +659,28 @@ export default function StudioApp() {
         </section>
 
         <section className="center">
+          <div className={`activity-banner ${running ? "busy" : artifacts ? "done" : ""}`}>
+            <div>
+              <small>{t(lang, "กำลังทำงานอยู่ตอนนี้", "Running right now")}</small>
+              <strong>{overallStatus}</strong>
+            </div>
+            <div className="activity-now">
+              {activeAgents.length === 0 ? (
+                <span>{artifacts ? t(lang, "ทีม AI ทำงานครบแล้ว พร้อมส่งเข้า Roblox Studio", "The AI team finished. Ready to push into Roblox Studio.") : t(lang, "พิมพ์ไอเดีย แล้วกดรันทีม AI", "Type an idea, then run the AI team.")}</span>
+              ) : (
+                activeAgents.map((id) => (
+                  <span key={id} className="now-line"><i />{lang === "th" ? AGENT_META[id].titleTh : AGENT_META[id].titleEn} — {lang === "th" ? AGENT_META[id].doingTh : AGENT_META[id].doingEn}</span>
+                ))
+              )}
+            </div>
+            <div className="chip-row">
+              <span className="chip">{providerChip}</span>
+              <span className="chip">{tokenChip}</span>
+              <span className="chip">{studioChip}</span>
+            </div>
+          </div>
           <div className="panel-head">
-            <h2>{t(lang, "Flow สด", "Live Flow")}</h2>
+            <h2>{t(lang, "ทีม AI ทำอะไรอยู่", "What the AI team is doing")}</h2>
             <div className="legend">
               <span className="lg running">{t(lang, "กำลังทำ", "Running")}</span>
               <span className="lg done">{t(lang, "เสร็จแล้ว", "Done")}</span>
@@ -587,7 +786,16 @@ export default function StudioApp() {
                     <button
                       className="primary"
                       type="button"
+                      onClick={pushToStudio}
+                      disabled={pushing}
+                      title={t(lang, "ส่งงานรอบนี้เข้า Roblox Studio ผ่านปลั๊กอิน", "Send this run into Roblox Studio through the plugin")}
+                    >
+                      {pushing ? t(lang, "กำลังส่ง...", "Pushing...") : t(lang, "ส่งเข้า Roblox Studio ทันที", "Push to Roblox Studio")}
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => download(`${artifacts.map.name}.rbxmx`, artifacts.rbxmx, "application/xml")}
+                      title={t(lang, "ดาวน์โหลดไฟล์แมพ แล้วลากเข้า Roblox Studio เอง", "Download the map file and drag it into Roblox Studio yourself")}
                     >
                       <Download size={15} />
                       {t(lang, "ดาวน์โหลด .rbxmx", "Download .rbxmx")}
@@ -595,6 +803,7 @@ export default function StudioApp() {
                     <button
                       type="button"
                       onClick={() => download(`${artifacts.map.name}-commandbar.lua`, artifacts.commandBar, "text/plain")}
+                      title={t(lang, "ดาวน์โหลดสคริปต์สำหรับวางใน Command Bar ของ Studio", "Download a script to paste into the Studio Command Bar")}
                     >
                       {t(lang, "ดาวน์โหลด Command Bar", "Download Command Bar")}
                     </button>
@@ -602,6 +811,7 @@ export default function StudioApp() {
                       {t(lang, "คัดลอก Command Bar", "Copy Command Bar")}
                     </button>
                   </div>
+                  {syncNote ? <p className="sync-note">{syncNote}</p> : null}
                   <pre>{artifacts.commandBar.slice(0, 1800)}...</pre>
                 </div>
               ) : (
@@ -679,6 +889,42 @@ export default function StudioApp() {
           onClose={() => setSettingsOpen(false)}
           onChange={setSettings}
         />
+      ) : null}
+
+      <StudioConnectModal
+        lang={lang}
+        open={connectOpen}
+        prefs={bridgePrefs}
+        health={bridgeHealth}
+        onClose={() => setConnectOpen(false)}
+        onPrefs={setBridgePrefs}
+        onTest={testBridge}
+        testing={testingBridge}
+        testNote={bridgeNote}
+      />
+
+      {syncNote ? <div className="sync-toast">{syncNote}</div> : null}
+
+      {helpOpen ? (
+        <div className="modal-back" onClick={() => setHelpOpen(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <header>
+              <h2>{t(lang, "ปุ่มนี้ทำอะไร", "What does this do?")}</h2>
+              <button type="button" onClick={() => setHelpOpen(false)}>×</button>
+            </header>
+            <ul className="help-list">
+              <li><b>{t(lang, "ช่องไอเดีย", "Idea box")}</b> {t(lang, "พิมพ์ว่าอยากได้แมพแบบไหน เช่น Obby หรือเมืองนีออน", "Type the kind of map you want, such as an Obby or a neon city.")}</li>
+              <li><b>{t(lang, "รันทีม AI", "Run AI team")}</b> {t(lang, "ให้เอเจนต์ช่วยกันสร้างแมพ โมเดล แสง และโค้ด", "Lets the agents build the map, models, lighting, and code together.")}</li>
+              <li><b>{t(lang, "โหมดประหยัด Token", "Token saver")}</b> {t(lang, "เลือกว่าจะใช้ AI น้อย กลาง หรือละเอียด", "Choose low, medium, or detailed AI usage.")}</li>
+              <li><b>{t(lang, "โหมดจำลอง / AI จริง", "Simulation / real AI")}</b> {t(lang, "ถ้ายังไม่ใส่คีย์ จะใช้โหมดจำลองฟรี ถ้าใส่คีย์แล้วจะเรียก AI จริง", "Without a key the app uses free simulation. With a key it calls a real AI.")}</li>
+              <li><b>{t(lang, "ตั้งค่า AI", "AI settings")}</b> {t(lang, "เลือกผู้ให้บริการ เช่น Gemini, Groq หรือ Codex และใส่คีย์", "Choose a provider such as Gemini, Groq, or Codex and add a key.")}</li>
+              <li><b>{t(lang, "เชื่อม Roblox Studio", "Connect Roblox Studio")}</b> {t(lang, "ติดตั้งปลั๊กอินและเปิดสะพานบนเครื่อง เพื่อส่งงานเข้า Studio", "Install the plugin and start the local bridge so work can be sent into Studio.")}</li>
+              <li><b>{t(lang, "ส่งเข้า Roblox Studio ทันที", "Push to Roblox Studio")}</b> {t(lang, "ส่งแมพ โมเดล แสง และสคริปต์ของรอบล่าสุดเข้า Studio", "Sends the latest map, models, lighting, and scripts into Studio.")}</li>
+              <li><b>{t(lang, "ดาวน์โหลด .rbxmx", "Download .rbxmx")}</b> {t(lang, "ทางสำรอง ถ้ายังไม่เชื่อม Studio ให้ดาวน์โหลดไฟล์แล้วลากเข้าไปเอง", "Fallback: download the file and drag it into Studio yourself.")}</li>
+              <li><b>{t(lang, "แผนผังทีม AI", "AI team map")}</b> {t(lang, "แต่ละกล่องคือหน้าที่หนึ่งอย่าง กดเพื่อดูรายละเอียด", "Each box is one job. Click it to see details.")}</li>
+            </ul>
+          </div>
+        </div>
       ) : null}
 
       <footer className="bottombar">

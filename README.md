@@ -28,3 +28,14 @@ Open [http://localhost:3000](http://localhost:3000). Demo mode is on until you a
 1. Run a prompt.
 2. Open **ส่งออก Studio**.
 3. Download the `.rbxmx` and drag it into Roblox Studio, or paste the Command Bar script and press Enter.
+
+## Connect and live sync
+
+The published app is private, so Roblox Studio cannot call it directly. Use the local bridge:
+
+1. Click **เชื่อม Roblox Studio** and download `RobloxAIStudioBridge.lua` into `%LOCALAPPDATA%\Roblox\Plugins`.
+2. Download the bridge files into one folder and run `start-bridge.bat` (Windows) or `start-bridge.sh` (macOS/Linux).
+3. Paste the Sync Token into the web app and the plugin, then click **ทดสอบการเชื่อมต่อ**.
+4. After a workflow finishes, click **ส่งเข้า Roblox Studio ทันที**.
+
+`.rbxmx` download and the Command Bar script remain available as fallbacks.

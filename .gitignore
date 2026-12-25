@@ -36,6 +36,9 @@ yarn-error.log*
 # vercel
 .vercel
 
+# local bridge token written at runtime
+public/studio-bridge/studio-flow-token.txt
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts

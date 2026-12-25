@@ -103,6 +103,7 @@ export default function FlowBoard({ lang, statuses, enabled, selected, onSelect 
                   type="button"
                 >
                   <strong>{lang === "th" ? AGENT_META[id].titleTh : AGENT_META[id].titleEn}</strong>
+                  <em>{roleLines(id, lang)}</em>
                   <small>{lang === "th" ? STATUS_TH[status] : STATUS_EN[status]}</small>
                 </button>
               );
@@ -112,6 +113,22 @@ export default function FlowBoard({ lang, statuses, enabled, selected, onSelect 
       ))}
     </div>
   );
+}
+
+function roleLines(id: AgentId, lang: Lang) {
+  const text = lang === "th" ? AGENT_META[id].shortTh : AGENT_META[id].shortEn;
+  if (lang !== "th") return text;
+  const breaks: Partial<Record<AgentId, string>> = {
+    architect: "ออกแบบ\nโครงสร้างแมพ",
+    modeler: "สร้างโมเดล\n3 มิติ",
+    scripter: "เขียนโค้ด\nระบบเกม",
+    qa: "ตรวจบั๊ก/\nความเร็ว",
+    packager: "แพ็กไฟล์\nส่งเข้า Roblox",
+    vfx: "ใส่แสงและ\nเอฟเฟก",
+    designer: "ออกแบบธีม\nและวิธีเล่น",
+    director: "วางแผนและ\nแบ่งงาน",
+  };
+  return breaks[id] ?? text;
 }
 
 function deptLabel(id: string, lang: Lang) {
