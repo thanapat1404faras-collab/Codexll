@@ -9,6 +9,7 @@ export type BotPrefs = {
   name: string;
   muted: boolean;
   wakeMode: boolean;
+  liveVoice: boolean;
   speechLang: "th-TH" | "en-US";
   deviceId: string;
   voice: BotVoiceId;
@@ -20,6 +21,7 @@ export function defaultBotPrefs(): BotPrefs {
     name: "NOVA",
     muted: false,
     wakeMode: false,
+    liveVoice: false,
     speechLang: "th-TH",
     deviceId: "",
     voice: "premwadee",

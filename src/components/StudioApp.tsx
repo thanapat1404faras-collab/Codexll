@@ -2,7 +2,9 @@
 
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef, useState } from "react";
+import AetherforgeMark from "./AetherforgeMark";
 import BotAssistant, { type BotAssistantHandle } from "./BotAssistant";
+import LocalAppsZone from "./LocalAppsZone";
 import {
   AGENT_META,
   AGENT_ORDER,
@@ -27,6 +29,7 @@ import {
   summarizeLive,
 } from "@/lib/pipeline";
 import { cleanBotName, loadBotPrefs, saveBotPrefs, type BotSpeed } from "@/lib/botVoice";
+import type { NovaMapIdea } from "@/lib/novaPersona";
 import { ASTRA_LABEL, isQuotaError, QuotaError, quotaPauseText } from "@/lib/quota";
 import {
   createEvolutionState,
@@ -123,6 +126,7 @@ export default function StudioApp() {
   const [syncNote, setSyncNote] = useState("");
   const [toast, setToast] = useState("");
   const [botName, setBotName] = useState("NOVA");
+  const [zone, setZone] = useState<"map" | "nova" | "apps">("map");
   const [mapName, setMapName] = useState("");
   const [refUrl, setRefUrl] = useState("");
   const [refImages, setRefImages] = useState<ReferenceImage[]>([]);
@@ -780,8 +784,16 @@ export default function StudioApp() {
   }
 
   async function speakConnect() {
+    setZone("map");
     const line = await connectStudio(true);
     await botRef.current?.speakLine(line);
+  }
+
+  function sendMapIdea(idea: NovaMapIdea) {
+    if (idea.name) setMapName(idea.name);
+    if (idea.prompt) setPrompt(idea.prompt);
+    setZone("map");
+    setToast(t(lang, "ส่งแนวคิดไปโซนสร้างแมพแล้ว ตรวจแล้วกดสร้างแมพได้เลย", "Idea sent to the Map Builder. Review it, then build when ready."));
   }
 
   function exportPrimary() {
@@ -883,8 +895,11 @@ export default function StudioApp() {
     <div className="site studio-shell">
       <header className="topbar">
         <div className="brand-lockup">
-          <span className="brand-mark" aria-hidden />
-          <strong>studio-flow</strong>
+          <AetherforgeMark />
+          <div className="brand-copy">
+            <strong>AETHERFORGE</strong>
+            <small>AI World Studio · 3026</small>
+          </div>
         </div>
         <div className="topbar-actions">
           <span className={`status-pill ${running ? "busy" : ""}`}>
@@ -922,6 +937,36 @@ export default function StudioApp() {
         </div>
       </header>
 
+      <nav className="zone-switch" aria-label={t(lang, "สลับโซนทำงาน", "Switch workspace zone")}>
+        <button
+          type="button"
+          className={zone === "map" ? "on" : ""}
+          aria-pressed={zone === "map"}
+          onClick={() => setZone("map")}
+        >
+          <b>{t(lang, "โซนสร้างแมพ", "Map Studio")}</b>
+          <span>{t(lang, "ไฟล์ แนวทาง ทีม AI และพรีวิว 3D", "Files, direction, AI team, and 3D preview")}</span>
+        </button>
+        <button
+          type="button"
+          className={zone === "nova" ? "on" : ""}
+          aria-pressed={zone === "nova"}
+          onClick={() => setZone("nova")}
+        >
+          <b>{t(lang, "คุยกับ NOVA", "NOVA AI")}</b>
+          <span>{t(lang, "คุยข้อความและเสียงแบบต่อเนื่อง", "Text chat and live voice")}</span>
+        </button>
+        <button
+          type="button"
+          className={zone === "apps" ? "on" : ""}
+          aria-pressed={zone === "apps"}
+          onClick={() => setZone("apps")}
+        >
+          <b>{t(lang, "แอปในเครื่อง", "Apps")}</b>
+          <span>{t(lang, "เปิดโปรแกรมบนเครื่องด้วยโปรโตคอล", "Launch installed desktop apps")}</span>
+        </button>
+      </nav>
+
       {quotaPause ? (
         <div className="quota-banner" role="status">
           <p>{quotaPauseText(quotaPause.studio, lang)}</p>
@@ -934,8 +979,8 @@ export default function StudioApp() {
         </div>
       ) : null}
 
-      <main className="workspace-grid">
-        <section className="zone zone-nova">
+      <main className={`workspace-grid map-workspace${zone === "map" ? "" : " is-hidden"}`}>
+        <section className="zone zone-builder">
           <div className="nova-scroll">
           {uploadedMap ? (
             <div className="file-card">
@@ -1124,23 +1169,6 @@ export default function StudioApp() {
             </button>
           </div>
           </div>
-
-          <BotAssistant
-            ref={botRef}
-            lang={lang}
-            settings={settings}
-            botName={botName}
-            mapSummary={uploadedMap ? `${uploadedMap.fileName} ${JSON.stringify(uploadedMap.summary)}` : ""}
-            prefsEpoch={prefsEpoch}
-            onBotName={(name) => setBotName(cleanBotName(name))}
-            onConnectCommand={() => connectStudio(false)}
-            onMapName={(name) => setMapName(name)}
-            onMapCommand={(nextPrompt) => {
-              if (quotaPause) return;
-              setPrompt(nextPrompt);
-              void runWorkflow(nextPrompt);
-            }}
-          />
         </section>
 
         <section className="zone zone-pipeline" aria-label={t(lang, "ทีม AI", "AI team")}>
@@ -1291,7 +1319,31 @@ export default function StudioApp() {
         </section>
       </main>
 
-      {artifacts ? (
+      <section className={`nova-studio${zone === "nova" ? "" : " is-hidden"}`} aria-label={t(lang, "โซนคุยกับ NOVA", "NOVA chat and voice")}>
+        <BotAssistant
+          ref={botRef}
+          lang={lang}
+          settings={settings}
+          botName={botName}
+          mapSummary={uploadedMap ? `${uploadedMap.fileName} ${JSON.stringify(uploadedMap.summary)}` : ""}
+          mapFileName={uploadedMap?.fileName || ""}
+          mapName={mapName}
+          prefsEpoch={prefsEpoch}
+          onBotName={(name) => setBotName(cleanBotName(name))}
+          onConnectCommand={async () => {
+            setZone("map");
+            return connectStudio(false);
+          }}
+          onMapName={(name) => setMapName(name)}
+          onSendMapIdea={sendMapIdea}
+        />
+      </section>
+
+      <section className={`apps-studio${zone === "apps" ? "" : " is-hidden"}`} aria-label={t(lang, "แอปในเครื่อง", "Local apps")}>
+        <LocalAppsZone lang={lang} />
+      </section>
+
+      {artifacts && zone === "map" ? (
         <div className="mobile-export">
           <button className="primary-export" type="button" onClick={exportPrimary} disabled={saving}>
             {canOverwrite && mergedFile
@@ -1351,6 +1403,19 @@ export default function StudioApp() {
             <section>
               <h3>{t(lang, "เสียงและความเร็วของ NOVA", "NOVA voice and speed")}</h3>
               <label>
+                {t(lang, "ชื่อ Bot", "Bot name")}
+                <input
+                  value={botName}
+                  maxLength={24}
+                  onChange={(e) => setBotName(e.target.value)}
+                  onBlur={() => {
+                    const next = cleanBotName(botName);
+                    setBotName(next);
+                    updateBotPref({ name: next });
+                  }}
+                />
+              </label>
+              <label>
                 {t(lang, "ความเร็วการพูด", "Speaking speed")}
                 <select
                   value={String(botPrefs.speed)}
@@ -1364,8 +1429,16 @@ export default function StudioApp() {
               <label className="check">
                 <input
                   type="checkbox"
+                  checked={botPrefs.liveVoice}
+                  onChange={(e) => updateBotPref({ liveVoice: e.target.checked, wakeMode: e.target.checked ? false : botPrefs.wakeMode })}
+                />
+                {t(lang, "โหมดคุยด้วยเสียงต่อเนื่อง", "Hands-free live voice")}
+              </label>
+              <label className="check">
+                <input
+                  type="checkbox"
                   checked={botPrefs.wakeMode}
-                  onChange={(e) => updateBotPref({ wakeMode: e.target.checked })}
+                  onChange={(e) => updateBotPref({ wakeMode: e.target.checked, liveVoice: e.target.checked ? false : botPrefs.liveVoice })}
                 />
                 {t(lang, "โหมดเรียกชื่อ", "Wake-word mode")}
               </label>

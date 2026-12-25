@@ -2,9 +2,17 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Roblox AI Studio Flow",
+  title: "AETHERFORGE",
   description:
     "แดชบอร์ดหลายเอเจนต์สำหรับออกแบบแมพ โมเดล VFX และสคริปต์ Luau ใน Roblox Studio",
+  icons: {
+    icon: [
+      { url: "/favicon.svg", type: "image/svg+xml" },
+      { url: "/icon.svg", type: "image/svg+xml" },
+    ],
+    shortcut: "/favicon.svg",
+    apple: "/icon.svg",
+  },
 };
 
 export default function RootLayout({
@@ -15,7 +23,7 @@ export default function RootLayout({
   return (
     <html lang="th">
       <head>
-        <meta property="og:title" content="Roblox AI Studio Flow" />
+        <meta property="og:title" content="AETHERFORGE" />
         <meta property="og:image" content="/og.jpg" />
         <meta property="og:image:type" content="image/jpeg" />
         <meta property="og:image:width" content="1200" />

@@ -2,30 +2,33 @@
 
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { Volume2, VolumeX } from "lucide-react";
+import NovaMarkdown from "./NovaMarkdown";
 import { t } from "@/lib/catalog";
-import { callModel } from "@/lib/clientAi";
 import { resolveProvider } from "@/lib/pipeline";
+import { callNovaChat } from "@/lib/novaChatClient";
+import { detectNovaLang, stripMapIdea, type NovaMapIdea, type NovaTurn } from "@/lib/novaPersona";
 import {
-  botSystemPrompt,
   cleanBotName,
-  demoBotReply,
-  extractMapName,
-  extractMapPrompt,
+  defaultBotPrefs,
   extractSpokenMapName,
   findWakeCommand,
   isConnectCommand,
-  isMapCommand,
   loadBotPrefs,
   saveBotPrefs,
-  stripMapPrompt,
   stripSpokenMapName,
   type BotPrefs,
   type BotVoiceId,
 } from "@/lib/botVoice";
-import { cleanSpeechText } from "@/lib/ttsText";
+import { splitSpeechChunks } from "@/lib/ttsText";
 import type { AppSettings, Lang } from "@/lib/types";
 
-type ChatLine = { id: string; role: "user" | "bot"; text: string };
+type ChatMessage = {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  mapIdea?: NovaMapIdea | null;
+};
+
 type BotMood = "idle" | "listening" | "thinking" | "speaking";
 
 type SpeechRec = {
@@ -44,11 +47,13 @@ type Props = {
   settings: AppSettings;
   botName: string;
   mapSummary: string;
+  mapFileName?: string;
+  mapName?: string;
   prefsEpoch?: number;
   onBotName: (name: string) => void;
-  onMapCommand: (prompt: string) => void;
   onMapName: (name: string) => void;
   onConnectCommand: () => Promise<string>;
+  onSendMapIdea: (idea: NovaMapIdea) => void;
 };
 
 export type BotAssistantHandle = {
@@ -56,37 +61,58 @@ export type BotAssistantHandle = {
   submitText: (text: string) => Promise<void>;
 };
 
+const CHAT_KEY = "roblox-ai-studio-flow:nova-chat";
+
 const BotAssistant = forwardRef<BotAssistantHandle, Props>(function BotAssistant(
-  { lang, settings, botName, mapSummary, prefsEpoch = 0, onBotName, onMapCommand, onMapName, onConnectCommand },
+  {
+    lang,
+    settings,
+    botName,
+    mapSummary,
+    mapFileName = "",
+    mapName = "",
+    prefsEpoch = 0,
+    onBotName,
+    onMapName,
+    onConnectCommand,
+    onSendMapIdea,
+  },
   ref,
 ) {
-  const [prefs, setPrefs] = useState<BotPrefs>({
-    name: "NOVA",
-    muted: false,
-    wakeMode: false,
-    speechLang: "th-TH",
-    deviceId: "",
-    voice: "premwadee",
-    speed: 1,
-  });
+  const [prefs, setPrefs] = useState<BotPrefs>(defaultBotPrefs);
   const [ready, setReady] = useState(false);
   const [canSpeak, setCanSpeak] = useState(true);
   const [draftName, setDraftName] = useState(botName);
   const [input, setInput] = useState("");
-  const [lines, setLines] = useState<ChatLine[]>([]);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [mood, setMood] = useState<BotMood>("idle");
   const [status, setStatus] = useState("");
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+  const [copiedId, setCopiedId] = useState("");
   const prefsRef = useRef(prefs);
   const nameRef = useRef(botName);
+  const langRef = useRef(lang);
+  const messagesRef = useRef(messages);
+  const mapRef = useRef({ mapSummary, mapFileName, mapName });
+  const settingsRef = useRef(settings);
   const wakeArmed = useRef(false);
   const recRef = useRef<SpeechRec | null>(null);
   const voiceAudioRef = useRef<HTMLAudioElement | null>(null);
   const audioUrlRef = useRef("");
   const speakGen = useRef(0);
+  const ttsAbort = useRef<AbortController | null>(null);
+  const silenceTimer = useRef<number>(0);
+  const pendingHeard = useRef("");
+  const lastHeard = useRef("");
+  const threadRef = useRef<HTMLDivElement | null>(null);
+  const busyRef = useRef(false);
 
   prefsRef.current = prefs;
   nameRef.current = botName;
+  langRef.current = lang;
+  messagesRef.current = messages;
+  mapRef.current = { mapSummary, mapFileName, mapName };
+  settingsRef.current = settings;
 
   useEffect(() => {
     const loaded = loadBotPrefs();
@@ -94,18 +120,9 @@ const BotAssistant = forwardRef<BotAssistantHandle, Props>(function BotAssistant
     setDraftName(loaded.name);
     setCanSpeak(Boolean(getSpeechCtor()));
     onBotName(loaded.name);
+    const stored = loadChat();
+    setMessages(stored.length ? stored : [greetingMessage(loaded.name, lang)]);
     setReady(true);
-    setLines([
-      {
-        id: "hello",
-        role: "bot",
-        text: t(
-          lang,
-          `สวัสดี ฉันคือ ${loaded.name} เรียกชื่อฉันแล้วพูดคำสั่งได้เลย`,
-          `Hello, I am ${loaded.name}. Say my name, then speak a command.`,
-        ),
-      },
-    ]);
     // Load once on mount.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -117,27 +134,14 @@ const BotAssistant = forwardRef<BotAssistantHandle, Props>(function BotAssistant
 
   useEffect(() => {
     if (!ready || prefsEpoch === 0) return;
-    const loaded = loadBotPrefs();
-    setPrefs(loaded);
+    setPrefs(loadBotPrefs());
   }, [prefsEpoch, ready]);
 
   useEffect(() => {
     if (!ready) return;
-    setLines((prev) =>
-      prev.map((line) =>
-        line.id === "hello"
-          ? {
-              ...line,
-              text: t(
-                lang,
-                `สวัสดี ฉันคือ ${botName} เรียกชื่อฉันแล้วพูดคำสั่งได้เลย`,
-                `Hello, I am ${botName}. Say my name, then speak a command.`,
-              ),
-            }
-          : line,
-      ),
-    );
-  }, [botName, lang, ready]);
+    saveChat(messages);
+    threadRef.current?.scrollTo({ top: threadRef.current.scrollHeight, behavior: "smooth" });
+  }, [messages, ready]);
 
   useEffect(() => {
     setDraftName(botName);
@@ -146,17 +150,18 @@ const BotAssistant = forwardRef<BotAssistantHandle, Props>(function BotAssistant
   useEffect(() => {
     return () => {
       stopPlayback();
+      stopRecognition();
     };
   }, []);
 
   useEffect(() => {
     if (!ready) return;
-    if (prefs.wakeMode) startWake();
+    if (prefs.liveVoice || prefs.wakeMode) startListeningLoop();
     else stopRecognition();
     return () => stopRecognition();
-    // Restart wake listening when mode or language changes.
+    // Restart listening when voice mode or language changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [prefs.wakeMode, prefs.speechLang, botName, ready]);
+  }, [prefs.liveVoice, prefs.wakeMode, prefs.speechLang, prefs.deviceId, botName, ready]);
 
   function updatePrefs(patch: Partial<BotPrefs>) {
     setPrefs((prev) => ({ ...prev, ...patch }));
@@ -201,32 +206,37 @@ const BotAssistant = forwardRef<BotAssistantHandle, Props>(function BotAssistant
     }
   }
 
-  function startWake() {
+  function startListeningLoop() {
     if (!speechSupported()) {
-      setStatus(t(lang, "เบราว์เซอร์นี้ยังไม่รองรับการพูด ให้พิมพ์คุยกับ Bot ได้", "This browser cannot listen. You can still type to the Bot."));
-      updatePrefs({ wakeMode: false });
+      setStatus(t(lang, "เบราว์เซอร์นี้ยังไม่รองรับการพูด ให้พิมพ์คุยกับ NOVA ได้", "This browser cannot listen. You can still type to NOVA."));
+      updatePrefs({ liveVoice: false, wakeMode: false });
       return;
     }
-    wakeArmed.current = false;
+    wakeArmed.current = Boolean(prefsRef.current.liveVoice);
     startRecognition(true);
-    setStatus(t(lang, `โหมดเรียกชื่อเปิดอยู่ เรียก “${botName}” ได้เลย`, `Wake mode is on. Say “${botName}”.`));
+    setStatus(
+      prefsRef.current.liveVoice
+        ? t(lang, "โหมดคุยด้วยเสียงเปิดอยู่ พูดได้เลย", "Live voice is on. Speak whenever you are ready.")
+        : t(lang, `โหมดเรียกชื่อเปิดอยู่ เรียก “${botName}” ได้เลย`, `Wake mode is on. Say “${botName}”.`),
+    );
   }
 
   function startPushToTalk() {
     if (!speechSupported()) {
-      setStatus(t(lang, "เบราว์เซอร์นี้ยังไม่รองรับการพูด ให้พิมพ์คุยกับ Bot ได้", "This browser cannot listen. You can still type to the Bot."));
+      setStatus(t(lang, "เบราว์เซอร์นี้ยังไม่รองรับการพูด ให้พิมพ์คุยกับ NOVA ได้", "This browser cannot listen. You can still type to NOVA."));
       return;
     }
     wakeArmed.current = true;
     startRecognition(false);
     setMood("listening");
-    setStatus(t(lang, "กำลังฟัง กดค้างหรือพูดได้เลย", "Listening. Speak your command."));
+    setStatus(t(lang, "กำลังฟัง พูดได้เลย", "Listening. Speak now."));
   }
 
   function startRecognition(continuous: boolean) {
     stopRecognition();
     const Ctor = getSpeechCtor();
     if (!Ctor) return;
+    if (prefsRef.current.deviceId) void startMeter(prefsRef.current.deviceId);
     const rec = new Ctor();
     rec.lang = prefsRef.current.speechLang;
     rec.continuous = continuous;
@@ -237,8 +247,11 @@ const BotAssistant = forwardRef<BotAssistantHandle, Props>(function BotAssistant
       if (!transcript) return;
       if (!last.isFinal) {
         setStatus(transcript);
+        armSentenceEnd(transcript, continuous);
         return;
       }
+      window.clearTimeout(silenceTimer.current);
+      pendingHeard.current = "";
       void handleHeard(transcript, continuous);
     };
     rec.onerror = (event) => {
@@ -247,17 +260,18 @@ const BotAssistant = forwardRef<BotAssistantHandle, Props>(function BotAssistant
       } else if (event.error === "audio-capture") {
         setStatus(t(lang, "เปิดไมโครโฟนไม่สำเร็จ ลองเลือกไมค์ใหม่หรือกดรีเฟรชรายชื่อไมค์", "Could not open the microphone. Choose another mic or refresh the device list."));
       } else if (event.error !== "aborted" && event.error !== "no-speech") {
-        setStatus(t(lang, "ฟังเสียงไม่สำเร็จ ลองกดเพื่อพูดอีกครั้ง หรือพิมพ์คุยแทน", "Could not listen. Try push-to-talk again, or type instead."));
+        setStatus(t(lang, "ฟังเสียงไม่สำเร็จ ลองพูดอีกครั้ง หรือพิมพ์คุยแทน", "Could not listen. Try again, or type instead."));
       }
     };
     rec.onend = () => {
-      if (prefsRef.current.wakeMode && recRef.current === rec) {
+      const keepAlive = (prefsRef.current.liveVoice || prefsRef.current.wakeMode) && recRef.current === rec && !busyRef.current;
+      if (keepAlive) {
         try {
           rec.start();
         } catch {
           /* already started */
         }
-      } else if (mood !== "thinking" && mood !== "speaking") {
+      } else if (!busyRef.current) {
         setMood("idle");
       }
     };
@@ -270,7 +284,19 @@ const BotAssistant = forwardRef<BotAssistantHandle, Props>(function BotAssistant
     }
   }
 
+  function armSentenceEnd(transcript: string, continuous: boolean) {
+    pendingHeard.current = transcript;
+    window.clearTimeout(silenceTimer.current);
+    silenceTimer.current = window.setTimeout(() => {
+      const heard = pendingHeard.current.trim();
+      pendingHeard.current = "";
+      if (heard.length >= 4) void handleHeard(heard, continuous);
+    }, 1400);
+  }
+
   function stopRecognition() {
+    window.clearTimeout(silenceTimer.current);
+    pendingHeard.current = "";
     const rec = recRef.current;
     recRef.current = null;
     try {
@@ -280,92 +306,118 @@ const BotAssistant = forwardRef<BotAssistantHandle, Props>(function BotAssistant
     }
   }
 
-  async function handleHeard(transcript: string, fromWake: boolean) {
-    if (isConnectCommand(transcript)) {
-      await converse(transcript);
+  async function handleHeard(transcript: string, fromContinuous: boolean) {
+    if (busyRef.current) return;
+    const heard = transcript.trim();
+    if (!heard || heard === lastHeard.current) return;
+    lastHeard.current = heard;
+    window.setTimeout(() => {
+      if (lastHeard.current === heard) lastHeard.current = "";
+    }, 1800);
+    if (isConnectCommand(heard)) {
+      await converse(heard);
       return;
     }
-    if (fromWake && prefsRef.current.wakeMode) {
-      const command = findWakeCommand(transcript, nameRef.current);
+    if (fromContinuous && prefsRef.current.wakeMode && !prefsRef.current.liveVoice) {
+      const command = findWakeCommand(heard, nameRef.current);
       if (command === null && !wakeArmed.current) return;
       chime();
       setMood("listening");
       if (command === null || command === "") {
         wakeArmed.current = true;
-        const greet = t(lang, `ค่ะ ${nameRef.current} พร้อมแล้ว พูดคำสั่งได้เลย`, `${nameRef.current} is ready. Speak your command.`);
-        await reply(greet, false);
+        const greet = t(lang, `ค่ะ ${nameRef.current} พร้อมแล้ว พูดได้เลย`, `${nameRef.current} is ready. Speak now.`);
+        await reply(greet, true);
         return;
       }
       wakeArmed.current = false;
       await converse(command);
       return;
     }
-    await converse(transcript);
+    await converse(heard);
   }
 
   async function converse(text: string) {
     const clean = text.trim();
-    if (!clean) return;
-    setLines((prev) => [...prev, { id: `${Date.now()}-u`, role: "user", text: clean }]);
+    if (!clean || busyRef.current) return;
+    busyRef.current = true;
+    stopRecognition();
+    const userMessage: ChatMessage = { id: `${Date.now()}-u`, role: "user", text: clean };
+    const nextMessages = [...messagesRef.current, userMessage];
+    setMessages(nextMessages);
     setMood("thinking");
-    setStatus(t(lang, `${botName} กำลังคิด...`, `${botName} is thinking...`));
-    const mapReady = Boolean(mapSummary);
-    if (isConnectCommand(clean)) {
-      const spoken = await onConnectCommand();
-      await reply(spoken, true);
-      return;
-    }
-    const spokenName = extractSpokenMapName(clean);
-    if (spokenName) onMapName(spokenName);
-    const remainder = spokenName ? stripSpokenMapName(clean) : clean;
-    if (spokenName && !remainder) {
-      await reply(
-        t(lang, `ตั้งชื่อแมพเป็น ${spokenName} แล้วค่ะ`, `The map name is now ${spokenName}.`),
-        true,
-      );
-      return;
-    }
-    let spoken = demoBotReply(botName, remainder || clean, lang, mapReady);
-    let mapPrompt = isMapCommand(remainder || clean) ? remainder || clean : "";
-    const cfg = resolveProvider(settings, "director");
-    if (cfg.provider !== "demo") {
-      try {
-        const live = await callModel({
-          config: cfg,
-          system: botSystemPrompt(botName, lang, mapSummary),
-          user: clean,
-          maxTokens: 220,
-        });
-        const extractedName = extractMapName(live.text);
-        const extracted = extractMapPrompt(live.text);
-        spoken = stripMapPrompt(live.text) || spoken;
-        if (extractedName) onMapName(extractedName);
-        if (extracted) mapPrompt = extracted;
-        else if (isMapCommand(remainder || clean)) mapPrompt = remainder || clean;
-      } catch {
-        spoken = demoBotReply(botName, remainder || clean, lang, mapReady);
+    setStatus(t(langRef.current, `${nameRef.current} กำลังคิดเชิงลึก...`, `${nameRef.current} is reasoning...`));
+
+    try {
+      if (isConnectCommand(clean)) {
+        const spoken = await onConnectCommand();
+        await reply(spoken, true);
+        return;
       }
+      const spokenName = extractSpokenMapName(clean);
+      if (spokenName) onMapName(spokenName);
+      const remainder = spokenName ? stripSpokenMapName(clean) : clean;
+      if (spokenName && !remainder) {
+        await reply(
+          t(langRef.current, `ตั้งชื่อแมพเป็น ${spokenName} แล้วค่ะ ไปต่อในโซนสร้างแมพได้เลย`, `The map name is now ${spokenName}. Continue in the Map Builder when you are ready.`),
+          true,
+        );
+        return;
+      }
+
+      const history: NovaTurn[] = nextMessages
+        .filter((item) => item.id !== "hello")
+        .map((item) => ({ role: item.role, content: item.text }));
+      const turnLang = detectNovaLang(clean, langRef.current);
+      const result = await callNovaChat({
+        messages: history,
+        mapContext: {
+          fileName: mapRef.current.mapFileName,
+          mapName: mapRef.current.mapName,
+        },
+        botName: nameRef.current,
+        lang: turnLang,
+        config: resolveProvider(settingsRef.current, "director"),
+      });
+      await reply(stripMapIdea(result.reply), true, result.mapIdea);
+    } finally {
+      busyRef.current = false;
+      resumeListening();
     }
-    await reply(spoken, true);
-    if (mapPrompt) onMapCommand(mapPrompt);
   }
 
-  async function reply(text: string, speakOut: boolean) {
-    setLines((prev) => [...prev, { id: `${Date.now()}-b`, role: "bot", text }]);
+  async function reply(text: string, speakOut: boolean, mapIdea: NovaMapIdea | null = null) {
+    const clean = stripMapIdea(text);
+    setMessages((prev) => [...prev, { id: `${Date.now()}-b`, role: "assistant", text: clean, mapIdea }]);
     if (speakOut && !prefsRef.current.muted) {
       setMood("speaking");
-      await speak(text, prefsRef.current.speechLang);
+      await speak(clean, prefsRef.current.speechLang);
     }
-    setMood(prefsRef.current.wakeMode ? "listening" : "idle");
+    setMood(prefsRef.current.liveVoice || prefsRef.current.wakeMode ? "listening" : "idle");
     setStatus(
-      prefsRef.current.wakeMode
-        ? t(lang, `เรียกชื่อ “${botName}” แล้วพูดคำสั่งได้เลย`, `Say “${botName}”, then speak a command.`)
-        : t(lang, "พร้อมคุย", "Ready to chat"),
+      prefsRef.current.liveVoice
+        ? t(langRef.current, "กำลังฟังต่อ พูดแทรกหรือพิมพ์ได้", "Listening again. Interrupt or type anytime.")
+        : prefsRef.current.wakeMode
+          ? t(langRef.current, `เรียกชื่อ “${nameRef.current}” แล้วพูดได้เลย`, `Say “${nameRef.current}”, then speak.`)
+          : t(langRef.current, "พร้อมคุย", "Ready to chat"),
     );
+  }
+
+  function resumeListening() {
+    if (prefsRef.current.liveVoice || prefsRef.current.wakeMode) startListeningLoop();
+  }
+
+  function interruptSpeech() {
+    stopPlayback();
+    busyRef.current = false;
+    setMood("listening");
+    setStatus(t(langRef.current, "ขัดจังหวะแล้ว กำลังฟังใหม่", "Interrupted. Listening again."));
+    startRecognition(true);
   }
 
   function stopPlayback() {
     speakGen.current += 1;
+    ttsAbort.current?.abort();
+    ttsAbort.current = null;
     window.speechSynthesis?.cancel();
     const audio = voiceAudioRef.current;
     if (audio) {
@@ -390,8 +442,9 @@ const BotAssistant = forwardRef<BotAssistantHandle, Props>(function BotAssistant
       utter.lang = speechLang;
       utter.rate = prefsRef.current.speed;
       const voices = window.speechSynthesis.getVoices();
-      const preferred = voices.find((item) => item.lang.toLowerCase() === speechLang.toLowerCase())
-        || voices.find((item) => item.lang.toLowerCase().startsWith(speechLang.slice(0, 2).toLowerCase()));
+      const preferred =
+        voices.find((item) => item.lang.toLowerCase() === speechLang.toLowerCase()) ||
+        voices.find((item) => item.lang.toLowerCase().startsWith(speechLang.slice(0, 2).toLowerCase()));
       if (preferred) utter.voice = preferred;
       utter.onend = () => resolve();
       utter.onerror = () => resolve();
@@ -430,34 +483,52 @@ const BotAssistant = forwardRef<BotAssistantHandle, Props>(function BotAssistant
     });
   }
 
+  async function fetchTts(text: string, speechLang: string, signal: AbortSignal) {
+    const response = await fetch("/api/tts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text,
+        voice: prefsRef.current.voice,
+        speed: prefsRef.current.speed,
+        lang: speechLang,
+      }),
+      signal,
+    });
+    const type = response.headers.get("content-type") || "";
+    if (!response.ok || type.includes("text/html") || type.includes("application/json")) throw new Error("tts_http");
+    return response.blob();
+  }
+
   async function speak(text: string, speechLang: string) {
-    const spoken = cleanSpeechText(text);
-    if (!spoken) return;
+    const chunks = splitSpeechChunks(text);
+    if (!chunks.length) return;
     stopPlayback();
     const gen = speakGen.current;
     if (prefsRef.current.voice === "browser") {
-      await speakBrowser(spoken, speechLang);
+      for (const chunk of chunks) {
+        if (gen !== speakGen.current) return;
+        await speakBrowser(chunk, speechLang);
+      }
       return;
     }
+    const abort = new AbortController();
+    ttsAbort.current = abort;
     try {
-      const response = await fetch("/api/tts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          text: spoken,
-          voice: prefsRef.current.voice,
-          speed: prefsRef.current.speed,
-          lang: speechLang,
-        }),
-      });
-      const type = response.headers.get("content-type") || "";
-      if (!response.ok || type.includes("text/html") || type.includes("application/json")) throw new Error("tts_http");
-      const blob = await response.blob();
-      if (gen !== speakGen.current) return;
-      await playBlob(blob, gen);
+      let nextBlob = fetchTts(chunks[0], speechLang, abort.signal);
+      for (let i = 0; i < chunks.length; i += 1) {
+        if (gen !== speakGen.current) return;
+        const blob = await nextBlob;
+        if (i + 1 < chunks.length) nextBlob = fetchTts(chunks[i + 1], speechLang, abort.signal);
+        if (gen !== speakGen.current) return;
+        await playBlob(blob, gen);
+      }
     } catch {
       if (gen !== speakGen.current) return;
-      await speakBrowser(spoken, speechLang);
+      for (const chunk of chunks) {
+        if (gen !== speakGen.current) return;
+        await speakBrowser(chunk, speechLang);
+      }
     }
   }
 
@@ -468,13 +539,31 @@ const BotAssistant = forwardRef<BotAssistantHandle, Props>(function BotAssistant
     }
     const phrase =
       prefsRef.current.speechLang === "en-US"
-        ? `Hello, I am ${botName}, your Roblox Studio map assistant. I am ready to help.`
-        : `สวัสดีครับ ผมคือ ${botName} ผู้ช่วยสร้างแมพ Roblox Studio ของคุณ พร้อมช่วยงานแล้วครับ`;
+        ? `Hello, I am ${botName}, a Year 3026 cognitive AI. I am ready to talk.`
+        : `สวัสดีค่ะ ฉันคือ ${botName} ปัญญาประดิษฐ์จากปี 3026 พร้อมคุยกับคุณแล้วค่ะ`;
     setMood("speaking");
     setStatus(t(lang, "กำลังเล่นเสียงทดสอบ", "Playing the test voice"));
     await speak(phrase, prefsRef.current.speechLang);
-    setMood(prefsRef.current.wakeMode ? "listening" : "idle");
+    setMood(prefsRef.current.liveVoice || prefsRef.current.wakeMode ? "listening" : "idle");
     setStatus(t(lang, "ทดสอบเสียงเสร็จแล้ว", "Voice test finished"));
+  }
+
+  function startNewChat() {
+    stopPlayback();
+    const hello = greetingMessage(botName, lang);
+    setMessages([hello]);
+    saveChat([hello]);
+    setStatus(t(lang, "เริ่มบทสนทนาใหม่แล้ว", "Started a new chat"));
+  }
+
+  async function copyReply(message: ChatMessage) {
+    try {
+      await navigator.clipboard.writeText(message.text);
+      setCopiedId(message.id);
+      window.setTimeout(() => setCopiedId(""), 1600);
+    } catch {
+      setStatus(t(lang, "คัดลอกไม่สำเร็จ", "Could not copy"));
+    }
   }
 
   useImperativeHandle(ref, () => ({
@@ -503,112 +592,239 @@ const BotAssistant = forwardRef<BotAssistantHandle, Props>(function BotAssistant
     }
   }
 
-  const latestReply = [...lines].reverse().find((line) => line.role === "bot")?.text || "";
+  const moodLabel =
+    mood === "listening"
+      ? t(lang, "กำลังฟัง", "Listening")
+      : mood === "thinking"
+        ? t(lang, "กำลังคิดเชิงควอนตัม", "Quantum reasoning")
+        : mood === "speaking"
+          ? t(lang, "กำลังพูด", "Speaking")
+          : t(lang, "พร้อม", "Idle");
 
   return (
-    <section className="nova-panel">
-      <div className="nova-name-row">
-        <input
-          value={draftName}
-          onChange={(e) => setDraftName(e.target.value)}
-          onBlur={() => onBotName(cleanBotName(draftName))}
-          maxLength={24}
-          aria-label={t(lang, "ชื่อ Bot", "Bot name")}
-        />
+    <section className="nova-studio-panel">
+      <aside className="nova-presence">
+        <p className="nova-kicker">{t(lang, "Year 3026 Quantum Cognitive AI", "Year 3026 Quantum Cognitive AI")}</p>
+        <div className="nova-name-row">
+          <input
+            value={draftName}
+            onChange={(e) => setDraftName(e.target.value)}
+            onBlur={() => onBotName(cleanBotName(draftName))}
+            maxLength={24}
+            aria-label={t(lang, "ชื่อ Bot", "Bot name")}
+          />
+          <button
+            type="button"
+            className="icon-quiet"
+            onClick={() => {
+              if (!prefs.muted) stopPlayback();
+              updatePrefs({ muted: !prefs.muted });
+            }}
+            aria-label={prefs.muted ? t(lang, "เปิดเสียง", "Unmute") : t(lang, "ปิดเสียง", "Mute")}
+          >
+            {prefs.muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
+          </button>
+        </div>
+
         <button
           type="button"
-          className="icon-quiet"
+          className={`nova-orb ${mood}`}
           onClick={() => {
-            if (!prefs.muted) stopPlayback();
-            updatePrefs({ muted: !prefs.muted });
+            if (mood === "speaking" || mood === "thinking") {
+              interruptSpeech();
+              return;
+            }
+            if (prefs.liveVoice) updatePrefs({ liveVoice: false });
+            else {
+              updatePrefs({ liveVoice: true, wakeMode: false });
+              startPushToTalk();
+            }
           }}
-          aria-label={prefs.muted ? t(lang, "เปิดเสียง", "Unmute") : t(lang, "ปิดเสียง", "Mute")}
+          aria-label={t(lang, "เปิดหรือปิดโหมดคุยด้วยเสียง", "Toggle live voice")}
         >
-          {prefs.muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
+          <span className="nova-orb-core" />
+          <span className="nova-orb-ring" />
+          <span className="nova-orb-ring delay" />
         </button>
-      </div>
+        <div className={`nova-wave ${mood}`} aria-hidden>
+          <i /><i /><i /><i /><i /><i /><i />
+        </div>
+        <p className="nova-mood">{moodLabel}</p>
+        <p className="nova-persona">
+          {t(
+            lang,
+            "ระดับ ดร. จากอนาคต 1,000 ปีข้างหน้า · คิดลึก เป็นระบบ และคุยได้ทุกเรื่อง",
+            "PhD-level intelligence from 1,000 years ahead · deep, structured, and open to any topic",
+          )}
+        </p>
 
-      <button
-        type="button"
-        className={`nova-orb ${mood}${prefs.wakeMode ? " listening" : ""}`}
-        onClick={() => {
-          if (prefs.wakeMode || mood === "listening") updatePrefs({ wakeMode: false });
-          else {
-            updatePrefs({ wakeMode: true });
-            startPushToTalk();
-          }
-        }}
-        aria-label={t(lang, "เปิดหรือปิดการฟังของ NOVA", "Toggle NOVA listening")}
-      >
-        <span />
-      </button>
-
-      <form
-        className="nova-compose"
-        onSubmit={(e) => {
-          e.preventDefault();
-          const text = input;
-          setInput("");
-          void converse(text);
-        }}
-      >
-        <input
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          placeholder={t(lang, "อยากสร้างอะไร?", "What do you want to build?")}
-        />
-        <button className="nova-send" type="submit" aria-label={t(lang, "ส่ง", "Send")}>↑</button>
-      </form>
-
-      <div className="nova-selects">
-        <label>
-          {t(lang, "ไมค์", "Mic")} ▾
-          <select
-            value={prefs.deviceId}
-            onFocus={() => {
-              if (!devices.length) void refreshDevices();
-            }}
-            onChange={(e) => {
-              const deviceId = e.target.value;
-              updatePrefs({ deviceId });
-              void startMeter(deviceId);
+        <div className="nova-voice-actions">
+          <button
+            type="button"
+            className={`pill ${prefs.liveVoice ? "on" : ""}`}
+            onClick={() => {
+              const next = !prefs.liveVoice;
+              updatePrefs({ liveVoice: next, wakeMode: next ? false : prefs.wakeMode });
+              if (next) startListeningLoop();
+              else stopRecognition();
             }}
           >
-            <option value="">{t(lang, "เลือกไมค์", "Choose mic")}</option>
-            {devices.map((device, index) => (
-              <option key={device.deviceId || index} value={device.deviceId}>
-                {device.label || `${t(lang, "ไมโครโฟน", "Microphone")} ${index + 1}`}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          {t(lang, "เสียง", "Voice")} ▾
-          <select
-            value={prefs.voice}
-            onChange={(e) => updatePrefs({ voice: e.target.value as BotVoiceId })}
+            {prefs.liveVoice ? t(lang, "ปิดโหมดเสียงสด", "Stop live voice") : t(lang, "คุยด้วยเสียงต่อเนื่อง", "Live voice")}
+          </button>
+          <button
+            type="button"
+            className="pill"
+            onClick={() => interruptSpeech()}
+            disabled={mood !== "speaking" && mood !== "thinking"}
           >
-            <option value="premwadee">{t(lang, "พรีมวดี", "Premwadee")}</option>
-            <option value="niwat">{t(lang, "นิวัฒน์", "Niwat")}</option>
-            <option value="achara">{t(lang, "อัจฉรา", "Achara")}</option>
-            <option value="browser">{t(lang, "เสียงในเครื่อง", "Device voice")}</option>
-          </select>
-        </label>
-        <button type="button" className="text-quiet" onClick={() => void testVoice()}>
-          {t(lang, "ทดสอบเสียง", "Test voice")}
-        </button>
-      </div>
+            {t(lang, "ขัดจังหวะ / พูดแทรก", "Interrupt")}
+          </button>
+        </div>
 
-      <p className="nova-reply" aria-live="polite">{latestReply}</p>
-      {status ? <p className="bot-status">{status}</p> : null}
-      {ready && !canSpeak ? (
-        <p className="bot-status">{t(lang, "เบราว์เซอร์นี้ยังพิมพ์คุยได้ตามปกติ", "You can still type in this browser.")}</p>
-      ) : null}
+        <div className="nova-selects">
+          <label>
+            {t(lang, "ไมค์", "Mic")}
+            <select
+              value={prefs.deviceId}
+              onFocus={() => {
+                if (!devices.length) void refreshDevices();
+              }}
+              onChange={(e) => {
+                const deviceId = e.target.value;
+                updatePrefs({ deviceId });
+                void startMeter(deviceId);
+              }}
+            >
+              <option value="">{t(lang, "เลือกไมค์", "Choose mic")}</option>
+              {devices.map((device, index) => (
+                <option key={device.deviceId || index} value={device.deviceId}>
+                  {device.label || `${t(lang, "ไมโครโฟน", "Microphone")} ${index + 1}`}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            {t(lang, "เสียง", "Voice")}
+            <select value={prefs.voice} onChange={(e) => updatePrefs({ voice: e.target.value as BotVoiceId })}>
+              <option value="premwadee">{t(lang, "พรีมวดี", "Premwadee")}</option>
+              <option value="niwat">{t(lang, "นิวัฒน์", "Niwat")}</option>
+              <option value="achara">{t(lang, "อัจฉรา", "Achara")}</option>
+              <option value="browser">{t(lang, "เสียงในเครื่อง", "Device voice")}</option>
+            </select>
+          </label>
+          <label>
+            {t(lang, "ภาษาพูด", "Speech")}
+            <select
+              value={prefs.speechLang}
+              onChange={(e) => updatePrefs({ speechLang: e.target.value === "en-US" ? "en-US" : "th-TH" })}
+            >
+              <option value="th-TH">ไทย</option>
+              <option value="en-US">English</option>
+            </select>
+          </label>
+          <button type="button" className="text-quiet" onClick={() => void testVoice()}>
+            {t(lang, "ทดสอบเสียง", "Test voice")}
+          </button>
+        </div>
+        {status ? <p className="bot-status">{status}</p> : null}
+        {ready && !canSpeak ? (
+          <p className="bot-status">{t(lang, "เบราว์เซอร์นี้ยังพิมพ์คุยได้ตามปกติ", "You can still type in this browser.")}</p>
+        ) : null}
+      </aside>
+
+      <div className="nova-thread-wrap">
+        <header className="nova-thread-bar">
+          <div>
+            <strong>{botName}</strong>
+            <span>{t(lang, "สตูดิโอสนทนา", "Conversation studio")}</span>
+          </div>
+          <button type="button" className="pill" onClick={startNewChat}>
+            {t(lang, "เริ่มบทสนทนาใหม่ (New Chat)", "New Chat")}
+          </button>
+        </header>
+
+        <div className="nova-thread" ref={threadRef} aria-live="polite">
+          {messages.map((message) => (
+            <article key={message.id} className={`nova-bubble ${message.role}`}>
+              <header>
+                <b>{message.role === "user" ? t(lang, "คุณ", "You") : botName}</b>
+                {message.role === "assistant" ? (
+                  <button type="button" className="text-quiet" onClick={() => void copyReply(message)}>
+                    {copiedId === message.id ? t(lang, "คัดลอกแล้ว", "Copied") : t(lang, "คัดลอก", "Copy")}
+                  </button>
+                ) : null}
+              </header>
+              {message.role === "assistant" ? <NovaMarkdown text={message.text} /> : <p>{message.text}</p>}
+              {message.mapIdea ? (
+                <button type="button" className="nova-bridge" onClick={() => onSendMapIdea(message.mapIdea!)}>
+                  {t(lang, "ส่งแนวคิดนี้ไปโซนสร้างแมพ", "Send this idea to the Map Builder")}
+                </button>
+              ) : null}
+            </article>
+          ))}
+          {mood === "thinking" ? (
+            <div className="nova-thinking" aria-label={t(lang, "กำลังคิด", "Thinking")}>
+              <i /><i /><i />
+              <span>{t(lang, `${botName} กำลังเรียบเรียงเหตุผล`, `${botName} is composing a reasoned reply`)}</span>
+            </div>
+          ) : null}
+        </div>
+
+        <form
+          className="nova-compose"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const text = input;
+            setInput("");
+            void converse(text);
+          }}
+        >
+          <input
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder={t(lang, "พิมพ์คุยกับ NOVA ได้ทุกเรื่อง", "Type anything to NOVA")}
+          />
+          <button className="nova-send" type="submit" aria-label={t(lang, "ส่ง", "Send")}>
+            ↑
+          </button>
+        </form>
+      </div>
     </section>
   );
 });
 
 export default BotAssistant;
+
+function greetingMessage(botName: string, lang: Lang): ChatMessage {
+  return {
+    id: "hello",
+    role: "assistant",
+    text: t(
+      lang,
+      `สวัสดีค่ะ ฉันคือ ${botName} ปัญญาประดิษฐ์เชิงควอนตัมจากปี 3026\n\nคุยกับฉันได้ทุกเรื่อง ทั้งวิทยาศาสตร์ โค้ด การออกแบบเกม หรือเรื่องทั่วไป พิมพ์หรือเปิดโหมดเสียงสดได้เลย`,
+      `Hello. I am ${botName}, a Year 3026 quantum cognitive AI.\n\nAsk me anything: science, code, game design, or everyday conversation. Type, or turn on live voice.`,
+    ),
+  };
+}
+
+function loadChat(): ChatMessage[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(CHAT_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as ChatMessage[];
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item) => item && (item.role === "user" || item.role === "assistant") && typeof item.text === "string")
+      .slice(-80);
+  } catch {
+    return [];
+  }
+}
+
+function saveChat(messages: ChatMessage[]) {
+  localStorage.setItem(CHAT_KEY, JSON.stringify(messages.slice(-80)));
+}
 
 function getSpeechCtor() {
   if (typeof window === "undefined") return null;

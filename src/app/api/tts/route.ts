@@ -27,7 +27,7 @@ export async function POST(req: NextRequest) {
   const denied = await requireViewer(req);
   if (denied) return denied;
 
-  if (!allowRequest("tts", 30)) {
+  if (!allowRequest("tts", 90)) {
     return privateJson({ error: "rate_limited" }, 429);
   }
 
