@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { zstdCompressSync } from "node:zlib";
 import { readBinary, readXml } from "rbx-dom";
+import { parseBinaryPlace, readBinaryChunks } from "../src/lib/robloxBinary.ts";
 import { detectRobloxFormat, mergeRobloxFile, parseRobloxFile } from "../src/lib/robloxFile.ts";
 import type { ArtifactBundle } from "../src/lib/types.ts";
 
@@ -84,6 +86,102 @@ function binaryPlace() {
   return new Uint8Array(dom.toBinary({ compression: "lz4" }));
 }
 
+function withModernChunks(bytes: Uint8Array) {
+  const parsed = readBinaryChunks(bytes);
+  const workspace = parseBinaryPlace(bytes, "studio-place.rbxl").instances.find((inst) => inst.className === "Workspace");
+  const extras = [
+    zstdChunk("META", metaChunk()),
+    zstdChunk("SSTR", sstrChunk()),
+    zstdChunk("SIGN", new TextEncoder().encode("unsigned")),
+    zstdChunk("ABCD", new Uint8Array([1, 2, 3, 4])),
+    zstdChunk("PROP", unknownProp(workspace?.classId ?? 0)),
+  ];
+  const kept = parsed.chunks.filter((chunk) => chunk.name !== "PRNT" && chunk.name !== "END").map((chunk) => chunk.bytes);
+  const tail = parsed.chunks.filter((chunk) => chunk.name === "PRNT" || chunk.name === "END").map((chunk) => chunk.bytes);
+  const pieces = [bytes.slice(0, 32), ...extras.slice(0, 2), ...kept, ...extras.slice(2), ...tail];
+  const length = pieces.reduce((sum, piece) => sum + piece.length, 0);
+  const out = new Uint8Array(length);
+  let offset = 0;
+  for (const piece of pieces) {
+    out.set(piece, offset);
+    offset += piece.length;
+  }
+  return out;
+}
+
+function zstdChunk(name: string, data: Uint8Array) {
+  const compressed = new Uint8Array(zstdCompressSync(Buffer.from(data)));
+  const header = new Uint8Array(16);
+  header.set(new TextEncoder().encode(name.padEnd(4, "\0")).subarray(0, 4), 0);
+  const view = new DataView(header.buffer);
+  view.setUint32(4, compressed.length, true);
+  view.setUint32(8, data.length, true);
+  const out = new Uint8Array(16 + compressed.length);
+  out.set(header, 0);
+  out.set(compressed, 16);
+  return out;
+}
+
+function metaChunk() {
+  return concatBytes([u32(1), rbxlString("ExplicitAutoJoints"), rbxlString("false")]);
+}
+
+function sstrChunk() {
+  return concatBytes([u32(0), u32(0)]);
+}
+
+function unknownProp(classId: number) {
+  return concatBytes([u32(classId), rbxlString("Mystery"), Uint8Array.of(0x99), new Uint8Array([9, 9, 9])]);
+}
+
+function rbxlString(value: string) {
+  const data = new TextEncoder().encode(value);
+  return concatBytes([u32(data.length), data]);
+}
+
+function u32(value: number) {
+  const out = new Uint8Array(4);
+  new DataView(out.buffer).setUint32(0, value, true);
+  return out;
+}
+
+function concatBytes(parts: Uint8Array[]) {
+  const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+  let offset = 0;
+  for (const part of parts) {
+    out.set(part, offset);
+    offset += part.length;
+  }
+  return out;
+}
+
+function toZstdPlace(bytes: Uint8Array) {
+  const parsed = readBinaryChunks(bytes);
+  const header = bytes.slice(0, 32);
+  const chunks = parsed.chunks.map((chunk) => {
+    if (chunk.name === "END") return chunk.bytes;
+    const compressed = new Uint8Array(zstdCompressSync(Buffer.from(chunk.data)));
+    const headerBytes = new Uint8Array(16);
+    headerBytes.set(chunk.bytes.subarray(0, 4), 0);
+    const view = new DataView(headerBytes.buffer);
+    view.setUint32(4, compressed.length, true);
+    view.setUint32(8, chunk.data.length, true);
+    const out = new Uint8Array(16 + compressed.length);
+    out.set(headerBytes, 0);
+    out.set(compressed, 16);
+    return out;
+  });
+  const length = header.length + chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+  const out = new Uint8Array(length);
+  out.set(header, 0);
+  let offset = header.length;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return out;
+}
+
 test("detects binary and xml Roblox headers", () => {
   const binary = binaryPlace();
   assert.equal(detectRobloxFormat(binary), "binary");
@@ -123,17 +221,77 @@ test("merges AI content into xml and binary places and round-trips", () => {
   assert.equal(binarySaved.format, "binary");
   assert.equal(binarySaved.fileName, "place.rbxl");
   assert.equal(detectRobloxFormat(binarySaved.bytes), "binary");
-  const reopened = readBinary(binarySaved.bytes);
-  const reopenedXml = Buffer.from(reopened.toXml()).toString("utf8");
-  assert.match(reopenedXml, /KeepMe/);
-  assert.match(reopenedXml, /AI_Generated_Map/);
-  assert.match(reopenedXml, /AI_Animations/);
-  assert.match(reopenedXml, /AI_Blender_Models/);
-  assert.match(reopenedXml, /HeroProp/);
-  assert.match(reopenedXml, /AI_Pad/);
+  const reopened = parseBinaryPlace(binarySaved.bytes, "place.rbxl");
+  const reopenedNames = reopened.instances.map((inst) => inst.name);
+  assert.ok(reopenedNames.includes("KeepMe"));
+  assert.ok(reopenedNames.includes("AI_Generated_Map"));
+  assert.ok(reopenedNames.includes("AI_Animations"));
+  assert.ok(reopenedNames.includes("AI_Blender_Models"));
+  assert.ok(reopenedNames.includes("HeroProp"));
+  assert.ok(reopenedNames.includes("AI_Pad"));
   const binaryAgain = parseRobloxFile(binarySaved.bytes, "place.rbxl");
   assert.ok(binaryAgain.preview.parts.some((part) => part.name === "KeepMe"));
   assert.ok(binaryAgain.counts.parts >= 2);
+  const rbxDom = readBinary(binarySaved.bytes);
+  const rbxXml = Buffer.from(rbxDom.toXml()).toString("utf8");
+  assert.match(rbxXml, /KeepMe/);
+  assert.match(rbxXml, /AI_Generated_Map/);
+  assert.match(rbxXml, /HeroProp/);
+});
+
+test("reads Zstd-compressed rbxl chunks and merges without rewriting original payloads", () => {
+  const zstdPlace = withModernChunks(toZstdPlace(binaryPlace()));
+  const original = readBinaryChunks(zstdPlace);
+  assert.ok(original.chunks.some((chunk) => chunk.name === "SSTR"));
+  assert.ok(original.chunks.some((chunk) => chunk.name === "META"));
+  assert.ok(original.chunks.some((chunk) => chunk.name === "SIGN"));
+  assert.ok(original.chunks.filter((chunk) => chunk.name !== "END").every((chunk) => chunk.zstd));
+  assert.ok(original.chunks.filter((chunk) => chunk.zstd).every((chunk) => chunk.raw[0] === 0x28 && chunk.raw[1] === 0xb5 && chunk.raw[2] === 0x2f && chunk.raw[3] === 0xfd));
+  assert.equal(original.chunks.at(-1)?.name, "END");
+  assert.equal(original.chunks.at(-1)?.compressed, false);
+
+  const parsed = parseRobloxFile(zstdPlace, "studio-place.rbxl");
+  assert.equal(parsed.format, "binary");
+  assert.equal(parsed.kind, "place");
+  assert.ok(parsed.preview.parts.some((part) => part.name === "KeepMe"));
+  assert.ok(JSON.stringify(parsed.summary).includes("KeepMe"));
+
+  const saved = mergeRobloxFile(zstdPlace, "studio-place.rbxl", artifacts(), "เมืองอนาคต");
+  assert.equal(saved.format, "binary");
+  const merged = readBinaryChunks(saved.bytes);
+  const header = new DataView(saved.bytes.buffer, saved.bytes.byteOffset, saved.bytes.byteLength);
+  const instChunks = merged.chunks.filter((chunk) => chunk.name === "INST");
+  assert.equal(header.getInt32(16, true), instChunks.length);
+  assert.equal(header.getInt32(20, true), parseBinaryPlace(saved.bytes, "studio-place.rbxl").instances.length);
+
+  for (const chunk of original.chunks) {
+    if (chunk.name === "PRNT" || chunk.name === "END") continue;
+    assert.ok(
+      merged.chunks.some((next) => next.name === chunk.name && Buffer.from(next.bytes).equals(Buffer.from(chunk.bytes))),
+      `original ${chunk.name} chunk was rewritten`,
+    );
+  }
+
+  const reopened = parseBinaryPlace(saved.bytes, "studio-place.rbxl");
+  const workspace = reopened.instances.find((inst) => inst.className === "Workspace");
+  assert.ok(workspace);
+  assert.ok(reopened.instances.some((inst) => inst.name === "KeepMe"));
+  for (const folder of ["AI_Generated_Map", "AI_VFX", "AI_Scripts", "AI_Animations", "AI_Blender_Models"]) {
+    const inst = reopened.instances.find((item) => item.name === folder);
+    assert.ok(inst, folder);
+    if (folder !== "AI_Scripts") assert.equal(inst?.parent, workspace?.referent);
+  }
+  assert.ok(reopened.instances.some((inst) => inst.name === "AI_Pad"));
+  assert.ok(reopened.instances.some((inst) => inst.name === "HeroProp"));
+  assert.ok(reopened.instances.some((inst) => inst.name === "TweenMover"));
+  const again = parseRobloxFile(saved.bytes, "studio-place.rbxl");
+  assert.ok(again.preview.parts.some((part) => part.name === "KeepMe"));
+  assert.ok(again.preview.parts.some((part) => part.name === "AI_Pad"));
+  const rbxDom = readBinary(saved.bytes);
+  const rbxXml = Buffer.from(rbxDom.toXml()).toString("utf8");
+  assert.match(rbxXml, /KeepMe/);
+  assert.match(rbxXml, /AI_Generated_Map/);
+  assert.match(rbxXml, /HeroProp/);
 });
 
 test("rejects files that are not Roblox maps", () => {

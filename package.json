@@ -10,6 +10,7 @@
     "test": "tsx --test tests/roblox-file.test.ts tests/quota.test.ts tests/watchdog.test.ts tests/reference.test.ts tests/evolution.test.ts tests/blender.test.ts"
   },
   "dependencies": {
+    "fzstd": "^0.1.1",
     "lucide-react": "^1.96.0",
     "next": "15.5.9",
     "rbx-dom": "^0.3.0",

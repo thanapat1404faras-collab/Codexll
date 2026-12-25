@@ -1,4 +1,5 @@
-import { readBinary, readXml, type Dom, type InstanceView } from "rbx-dom";
+import { readXml, type Dom, type InstanceView } from "rbx-dom";
+import { mergeBinaryPlace, parseBinaryPlace } from "./robloxBinary";
 import { mergeGeneratedIntoMap, parseRobloxXml, type ParsedRobloxMap } from "./robloxXml";
 import type { ArtifactBundle, MapPart, MapSpec, MaterialName } from "./types";
 
@@ -42,7 +43,19 @@ export function parseRobloxFile(bytes: Uint8Array, fileName: string): ParsedRobl
   if (bytes.byteLength > MAX_ROBLOX_FILE_BYTES) throw new Error("file_too_large");
   const format = detectRobloxFormat(bytes);
   if (!format) throw new Error("unsupported_map");
-  const dom = format === "binary" ? readBinary(bytes) : readXml(bytes);
+  if (format === "binary") {
+    const parsed = parseBinaryPlace(bytes, fileName);
+    return {
+      kind: parsed.kind,
+      xml: parsed.xml,
+      counts: parsed.counts,
+      tree: parsed.tree,
+      summary: parsed.summary,
+      format,
+      preview: parsed.preview,
+    };
+  }
+  const dom = readXml(bytes);
   const xml = Buffer.from(dom.toXml()).toString("utf8");
   const parsed = parseRobloxXml(xml, fileName);
   return {
@@ -59,12 +72,11 @@ export function mergeRobloxFile(
   mapName?: string,
 ): SavedRobloxFile {
   const parsed = parseRobloxFile(bytes, fileName);
-  const mergedXml = mergeGeneratedIntoMap(parsed.xml, artifacts);
-  const namedXml = applyMapName(mergedXml, mapName);
   const base = safeBaseName(mapName || fileName.replace(/\.(rbxlx|rbxmx|rbxl|rbxm)$/i, ""));
-  const xmlName = parsed.kind === "model" ? `${base}.rbxmx` : `${base}.rbxlx`;
 
   if (parsed.format === "xml") {
+    const mergedXml = mergeGeneratedIntoMap(parsed.xml, artifacts);
+    const namedXml = applyMapName(mergedXml, mapName);
     const ext = fileName.toLowerCase().endsWith(".rbxmx") ? "rbxmx" : "rbxlx";
     return {
       fileName: `${base}.${ext}`,
@@ -74,31 +86,21 @@ export function mergeRobloxFile(
     };
   }
 
-  try {
-    const dom = readXml(Buffer.from(namedXml));
-    const binary = new Uint8Array(dom.toBinary({ compression: "lz4" }));
-    const roundTrip = readBinary(binary);
-    const roundXml = Buffer.from(roundTrip.toXml()).toString("utf8");
-    if (!roundXml.includes("AI_Generated_Map") || detectRobloxFormat(binary) !== "binary") {
-      throw new Error("binary_roundtrip_failed");
-    }
-    const ext = fileName.toLowerCase().endsWith(".rbxm") || parsed.kind === "model" ? "rbxm" : "rbxl";
-    return {
-      fileName: fileName.toLowerCase().endsWith(".rbxl") || fileName.toLowerCase().endsWith(".rbxm")
-        ? fileName
-        : `${base}.${ext}`,
-      bytes: binary,
-      format: "binary",
-      note: "",
-    };
-  } catch {
-    return {
-      fileName: xmlName,
-      bytes: new TextEncoder().encode(namedXml),
-      format: "xml",
-      note: "บันทึกเป็น .rbxlx เพื่อความปลอดภัย เพราะไฟล์เดิมมีข้อมูลที่แปลงกลับเป็นไบนารีไม่ได้ครบ",
-    };
+  const binary = mergeBinaryPlace(bytes, artifacts);
+  const roundTrip = parseBinaryPlace(binary, fileName);
+  const names = roundTrip.instances.map((inst) => inst.name);
+  if (!names.includes("AI_Generated_Map") || detectRobloxFormat(binary) !== "binary") {
+    throw new Error("binary_roundtrip_failed");
   }
+  const ext = fileName.toLowerCase().endsWith(".rbxm") || parsed.kind === "model" ? "rbxm" : "rbxl";
+  return {
+    fileName: fileName.toLowerCase().endsWith(".rbxl") || fileName.toLowerCase().endsWith(".rbxm")
+      ? fileName
+      : `${base}.${ext}`,
+    bytes: binary,
+    format: "binary",
+    note: "",
+  };
 }
 
 function applyMapName(xml: string, mapName?: string) {
