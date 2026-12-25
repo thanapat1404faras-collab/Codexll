@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { allowClientRequest, postPinnedJson, readJsonLimited, resolvePublicHost, sameOriginMutation } from "@/lib/netGuard";
+import { allowClientRequest, beginClientWork, endClientWork, postPinnedJson, readJsonLimited, resolvePublicHost, sameOriginMutation } from "@/lib/netGuard";
 import { isQuotaText, parseRetryAfter } from "@/lib/quota";
 import {
   blueprintFromText,
@@ -27,22 +27,29 @@ const IMAGE_DATA = /^data:image\/(png|jpeg|jpg|webp);base64,[a-z0-9+/=\s]+$/i;
 
 export async function POST(req: NextRequest) {
   if (!sameOriginMutation(req)) return privateJson({ error: "forbidden" }, 403);
-  if (!allowClientRequest(req, "analyze-reference", 20)) {
+  if (!allowClientRequest(req, "analyze-reference", 10)) {
+    return privateJson({ error: "rate_limited" }, 429);
+  }
+  if (!beginClientWork(req, "analyze-reference", 1)) {
     return privateJson({ error: "rate_limited" }, 429);
   }
 
-  let body: Body;
   try {
-    body = await readJsonLimited<Body>(req, 6_000_000);
-  } catch (err) {
-    const tooLarge = err instanceof Error && err.message === "payload_too_large";
-    return privateJson({ error: tooLarge ? "payload_too_large" : "invalid_json" }, tooLarge ? 413 : 400);
-  }
+    let body: Body;
+    try {
+      body = await readJsonLimited<Body>(req, 4_000_000);
+    } catch (err) {
+      const tooLarge = err instanceof Error && err.message === "payload_too_large";
+      return privateJson({ error: tooLarge ? "payload_too_large" : "invalid_json" }, tooLarge ? 413 : 400);
+    }
 
-  try {
-    return await analyzeReference(body);
-  } catch {
-    return privateJson({ error: "reference_failed" }, 500);
+    try {
+      return await analyzeReference(body);
+    } catch {
+      return privateJson({ error: "reference_failed" }, 500);
+    }
+  } finally {
+    endClientWork(req, "analyze-reference");
   }
 }
 

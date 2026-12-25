@@ -109,7 +109,8 @@ test("blank reference focus recreates the full scene and a chosen focus narrows 
 });
 
 test("analyze-reference rejects a private link without crashing", async () => {
-  await assert.rejects(() => fetchPublicUrl("http://127.0.0.1/secret"), /private_address_blocked|local_endpoint/);
+  await assert.rejects(() => fetchPublicUrl("http://127.0.0.1/secret"), /private_address_blocked|local_endpoint|invalid_url|host_not_allowed/);
+  await assert.rejects(() => fetchPublicUrl("https://example.com/"), /host_not_allowed|private_address_blocked/);
   const response = await POST(
     new Request("http://localhost/api/analyze-reference", {
       method: "POST",

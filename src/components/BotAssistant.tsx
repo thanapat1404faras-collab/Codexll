@@ -7,7 +7,7 @@ import { keyForProvider, t } from "@/lib/catalog";
 import { resolveProvider } from "@/lib/pipeline";
 import { callNovaChat } from "@/lib/novaChatClient";
 import { detectNovaLang, novaFallbackReply, stripMapIdea, type NovaMapIdea, type NovaTurn } from "@/lib/novaPersona";
-import type { NovaSource } from "@/lib/novaSearchShared";
+import { safeHttpUrl, type NovaSource } from "@/lib/novaSearchShared";
 import {
   cleanBotName,
   defaultBotPrefs,
@@ -968,7 +968,7 @@ function loadChat(): ChatMessage[] {
       .map((item) => ({
         ...item,
         sources: Array.isArray(item.sources)
-          ? item.sources.filter((source) => source && typeof source.url === "string" && /^https?:\/\//.test(source.url))
+          ? item.sources.filter((source) => source && typeof source.url === "string" && Boolean(safeHttpUrl(source.url)))
           : [],
         googleSearchUrl:
           typeof item.googleSearchUrl === "string" && /^https:\/\/(www\.)?google\.com\/search\?/.test(item.googleSearchUrl)

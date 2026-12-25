@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { safeHttpUrl } from "@/lib/novaSearchShared";
 
 export default function NovaMarkdown({ text }: { text: string }) {
   const blocks = splitBlocks(text);
@@ -97,9 +98,10 @@ function renderInline(text: string): ReactNode[] {
     else if (token.startsWith("`")) nodes.push(<code key={key}>{token.slice(1, -1)}</code>);
     else {
       const link = /^\[([^\]]+)\]\((https?:\/\/[^)]+)\)$/.exec(token);
-      if (link) {
+      const href = link ? safeMarkdownHref(link[2]) : "";
+      if (link && href) {
         nodes.push(
-          <a key={key} href={link[2]} target="_blank" rel="noreferrer">
+          <a key={key} href={href} target="_blank" rel="noopener noreferrer">
             {link[1]}
           </a>,
         );
@@ -110,4 +112,8 @@ function renderInline(text: string): ReactNode[] {
   }
   if (last < text.length) nodes.push(text.slice(last));
   return nodes;
+}
+
+function safeMarkdownHref(value: string) {
+  return safeHttpUrl(value);
 }

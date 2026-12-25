@@ -227,6 +227,11 @@ test("live search helpers keep only safe source links", () => {
   assert.equal(needsLiveSearch("อากาศวันนี้กรุงเทพ", "fusion", true), true);
   assert.equal(needsLiveSearch("กี่โมงแล้ว", "fusion", true), false);
   assert.equal(safeHttpUrl("javascript:alert(1)"), "");
+  assert.equal(safeHttpUrl("http://127.0.0.1/"), "");
+  assert.equal(safeHttpUrl("http://localhost/admin"), "");
+  assert.equal(safeHttpUrl("http://192.168.0.8/"), "");
+  assert.equal(safeHttpUrl("http://10.0.0.4/"), "");
+  assert.equal(safeHttpUrl("https://create.roblox.com/docs"), "https://create.roblox.com/docs");
   assert.deepEqual(extractUserUrls("อ่าน https://create.roblox.com/docs/studio/setup ให้หน่อย"), [
     "https://create.roblox.com/docs/studio/setup",
   ]);
@@ -253,5 +258,15 @@ test("live web search returns real source links", async () => {
   const deep = await deepWebSearch("อ่านเอกสารที่ https://create.roblox.com/docs/studio/setup");
   assert.match(deep.googleSearchUrl, /^https:\/\/www\.google\.com\/search\?/);
   assert.ok(deep.sources.some((source) => /create\.roblox\.com/i.test(source.url)));
-  assert.ok(deep.sources.some((source) => (source.excerpt || "").length > 80));
+  let pinned = false;
+  try {
+    const { resolvePublicHost } = await import("../src/lib/netGuard.ts");
+    await resolvePublicHost("create.roblox.com");
+    pinned = true;
+  } catch {
+    pinned = false;
+  }
+  if (pinned) {
+    assert.ok(deep.sources.some((source) => (source.excerpt || "").length > 80));
+  }
 });

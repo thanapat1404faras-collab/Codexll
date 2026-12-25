@@ -4,6 +4,9 @@ import https from "node:https";
 import net from "node:net";
 
 const hits = new Map<string, { count: number; start: number }>();
+const inflight = new Map<string, number>();
+let globalInflight = 0;
+const GLOBAL_INFLIGHT_MAX = 24;
 
 export function requestClientKey(req: Request) {
   const forwarded = String(req.headers.get("x-forwarded-for") || "")
@@ -25,6 +28,24 @@ export function sameOriginMutation(req: Request) {
   // Published hosting rewrites Host to the provider address, so Origin cannot be
   // compared with req.url. Require a real Origin when Sec-Fetch-Site is absent.
   return Boolean(origin && origin !== "null");
+}
+
+export function beginClientWork(req: Request, bucket: string, maxConcurrent = 3) {
+  if (globalInflight >= GLOBAL_INFLIGHT_MAX) return false;
+  const key = `${bucket}:${requestClientKey(req)}`;
+  const current = inflight.get(key) || 0;
+  if (current >= maxConcurrent) return false;
+  inflight.set(key, current + 1);
+  globalInflight += 1;
+  return true;
+}
+
+export function endClientWork(req: Request, bucket: string) {
+  const key = `${bucket}:${requestClientKey(req)}`;
+  const current = inflight.get(key) || 0;
+  if (current <= 1) inflight.delete(key);
+  else inflight.set(key, current - 1);
+  globalInflight = Math.max(0, globalInflight - 1);
 }
 
 export function allowRequest(bucket: string, max: number, windowMs = 60_000) {

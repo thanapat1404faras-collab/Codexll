@@ -10,7 +10,7 @@ export async function callModel(opts: {
   maxTokens: number;
 }): Promise<{ text: string; tokensIn: number; tokensOut: number }> {
   const { config } = opts;
-  if (config.provider === "custom" && isLocalUrl(config.baseUrl)) {
+  if (config.provider === "custom") {
     return callLocal(opts);
   }
 
@@ -62,13 +62,17 @@ export async function call3d(opts: {
   return data.modelUrl || "";
 }
 
-function isLocalUrl(url: string) {
-  try {
-    const u = new URL(url);
-    return u.hostname === "localhost" || u.hostname === "127.0.0.1";
-  } catch {
-    return false;
+function customChatUrl(baseUrl: string) {
+  const parsed = new URL(baseUrl);
+  const local = parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1";
+  if (parsed.username || parsed.password) throw new Error("invalid_custom_url");
+  if (local) {
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new Error("invalid_custom_url");
+  } else if (parsed.protocol !== "https:") {
+    throw new Error("invalid_custom_url");
   }
+  const base = parsed.toString().replace(/\/$/, "");
+  return base.endsWith("/chat/completions") ? base : `${base}/chat/completions`;
 }
 
 async function callLocal(opts: {
@@ -77,8 +81,7 @@ async function callLocal(opts: {
   user: string;
   maxTokens: number;
 }) {
-  const base = opts.config.baseUrl.replace(/\/$/, "");
-  const url = base.endsWith("/chat/completions") ? base : `${base}/chat/completions`;
+  const url = customChatUrl(opts.config.baseUrl);
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (opts.config.apiKey) headers.Authorization = `Bearer ${opts.config.apiKey}`;
   const res = await fetch(url, {

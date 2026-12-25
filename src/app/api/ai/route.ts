@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { allowClientRequest, postPinnedJson, readJsonLimited, resolvePublicHost, sameOriginMutation } from "@/lib/netGuard";
+import { allowClientRequest, beginClientWork, endClientWork, readJsonLimited, sameOriginMutation } from "@/lib/netGuard";
 import { isQuotaText, parseRetryAfter } from "@/lib/quota";
 import { privateJson } from "@/lib/requireViewer";
 
@@ -26,10 +26,21 @@ type Body = {
 
 export async function POST(req: NextRequest) {
   if (!sameOriginMutation(req)) return privateJson({ error: "forbidden" }, 403);
-  if (!allowClientRequest(req, "ai", 40)) {
+  if (!allowClientRequest(req, "ai", 20)) {
+    return privateJson({ error: "rate_limited" }, 429);
+  }
+  if (!beginClientWork(req, "ai", 2)) {
     return privateJson({ error: "rate_limited" }, 429);
   }
 
+  try {
+    return await handleAi(req);
+  } finally {
+    endClientWork(req, "ai");
+  }
+}
+
+async function handleAi(req: NextRequest) {
   let body: Body;
   try {
     body = await readJsonLimited<Body>(req, 64_000);
@@ -60,7 +71,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const target = await resolveTarget(provider, body.baseUrl);
+    const target = resolveTarget(provider);
 
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
@@ -83,10 +94,7 @@ export async function POST(req: NextRequest) {
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 45000);
-    const upstream =
-      target.pinnedIp
-        ? await postPinnedJson(target.href, target.pinnedIp, headers, payload, controller.signal)
-        : await postAllowed(target.href, headers, payload, controller.signal);
+    const upstream = await postAllowed(target, headers, payload, controller.signal);
     clearTimeout(timer);
 
     if (upstream.status >= 300 && upstream.status < 400) {
@@ -156,14 +164,7 @@ function sanitize(text: string) {
     .replace(/Bearer\s+\S+/gi, "Bearer [redacted]");
 }
 
-async function resolveTarget(provider: string, baseUrl?: string) {
-  if (provider in ALLOWED) return { href: ALLOWED[provider], pinnedIp: "" };
-  if (provider !== "custom") throw new Error("unknown_provider");
-  const url = new URL(String(baseUrl || ""));
-  if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error("invalid_protocol");
-  if (url.username || url.password) throw new Error("invalid_url");
-  const pinnedIp = await resolvePublicHost(url.hostname);
-  const path = url.pathname.replace(/\/$/, "");
-  const href = path.endsWith("/chat/completions") ? url.toString() : `${url.origin}${path}/chat/completions`;
-  return { href, pinnedIp };
+function resolveTarget(provider: string) {
+  if (provider in ALLOWED) return ALLOWED[provider];
+  throw new Error("unknown_provider");
 }

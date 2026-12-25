@@ -1,3 +1,4 @@
+import { safeHttpUrl } from "./novaSearchShared";
 import type { MapPart, MapSpec, ReferenceBlueprint, ThemeId } from "./types";
 
 export const REFERENCE_BLOCKED_NOTE =
@@ -43,7 +44,7 @@ export function oembedEndpoint(raw: string) {
   } catch {
     return null;
   }
-  if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+  if (!safeHttpUrl(url.toString())) return null;
   const host = url.hostname.replace(/^www\./, "").toLowerCase();
   const encoded = encodeURIComponent(url.toString());
   if (host === "tiktok.com" || host.endsWith(".tiktok.com") || host === "vm.tiktok.com") {

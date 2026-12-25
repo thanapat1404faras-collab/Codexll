@@ -1,4 +1,3 @@
-import dns from "node:dns/promises";
 import { getPinned, resolvePublicHost } from "./netGuard";
 import {
   isNovaBrainMode,
@@ -286,7 +285,7 @@ export async function deepWebSearch(query: string, keys: NovaSearchKeys = {}): P
       ? rankedAll.filter((source) => /อากาศ|weather|อุณหภูมิ|forecast|พยากรณ์|open-meteo|อุตุ/i.test(`${source.title} ${source.url} ${source.snippet}`))
       : rankedAll
   ).slice(0, 8);
-  const pageTargets = dedupeUrls([...pasted, ...ranked.filter(isHighValuePage).map((source) => source.url)]).slice(0, 3);
+  const pageTargets = dedupeUrls(ranked.filter(isHighValuePage).map((source) => source.url)).slice(0, 3);
   const pages = await Promise.allSettled(pageTargets.map((url) => readPublicPage(url)));
   const excerpts = new Map<string, { title: string; text: string }>();
   for (const page of pages) {
@@ -306,14 +305,11 @@ export async function deepWebSearch(query: string, keys: NovaSearchKeys = {}): P
   });
 
   for (const href of pasted) {
-    const page = excerpts.get(href.replace(/\/$/, "").toLowerCase());
-    if (!page) continue;
     if (sources.some((source) => source.url.replace(/\/$/, "").toLowerCase() === href.replace(/\/$/, "").toLowerCase())) continue;
     sources.unshift({
-      title: page.title || href,
+      title: href,
       url: href,
-      snippet: page.text.slice(0, 280),
-      excerpt: page.text,
+      snippet: href,
     });
   }
 
@@ -500,13 +496,16 @@ async function readPublicPage(raw: string): Promise<{ url: string; title: string
     const url = new URL(current);
     if (url.protocol !== "https:" && url.protocol !== "http:") return null;
     if (url.username || url.password) return null;
-    const resolved = await resolvePageHost(url.hostname);
+    let pinnedIp = "";
+    try {
+      pinnedIp = await resolvePublicHost(url.hostname);
+    } catch {
+      return null;
+    }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), PAGE_TIMEOUT_MS);
     try {
-      const response = resolved.pinnedIp
-        ? await getPinned(url.toString(), resolved.pinnedIp, controller.signal, 900_000)
-        : await fetchPublicText(url.toString(), controller.signal);
+      const response = await getPinned(url.toString(), pinnedIp, controller.signal, 900_000);
       if (response.status >= 300 && response.status < 400 && response.location) {
         current = safeHttpUrl(new URL(response.location, url).toString());
         if (!current) return null;
@@ -557,41 +556,6 @@ async function fetchText(url: string, accept: string) {
   } finally {
     clearTimeout(timer);
   }
-}
-
-async function resolvePageHost(hostname: string) {
-  try {
-    return { pinnedIp: await resolvePublicHost(hostname) };
-  } catch (err) {
-    const addresses = await dns.lookup(hostname, { all: true, verbatim: true }).catch(() => []);
-    const intercepted = addresses.length > 0 && addresses.every((item) => isBenchmarkAddress(item.address));
-    if (intercepted) return { pinnedIp: "" };
-    throw err;
-  }
-}
-
-function isBenchmarkAddress(ip: string) {
-  const parts = ip.split(".").map((part) => Number(part));
-  return parts.length === 4 && parts[0] === 198 && (parts[1] === 18 || parts[1] === 19);
-}
-
-async function fetchPublicText(url: string, signal: AbortSignal) {
-  const response = await fetch(url, {
-    method: "GET",
-    redirect: "manual",
-    signal,
-    headers: {
-      Accept: "text/html,text/markdown,text/plain,application/json;q=0.8",
-      "User-Agent": SEARCH_UA,
-    },
-  });
-  const text = (await response.text()).slice(0, 900_000);
-  return {
-    status: response.status,
-    contentType: response.headers.get("content-type") || "",
-    location: response.headers.get("location") || "",
-    body: text,
-  };
 }
 
 function stripMarkdownFrontMatter(text: string) {

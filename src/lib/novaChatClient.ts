@@ -45,7 +45,7 @@ export async function callNovaChat(opts: {
   };
 
   try {
-    if (opts.config.provider === "custom" && isLocalUrl(opts.config.baseUrl)) {
+    if (opts.config.provider === "custom") {
       return await callLocalNova(opts);
     }
     const res = await fetch("/api/nova-chat", {
@@ -117,13 +117,17 @@ function sanitizeSources(sources: NovaSource[] | undefined) {
     .filter((source) => source.url && source.title);
 }
 
-function isLocalUrl(url: string) {
-  try {
-    const parsed = new URL(url);
-    return parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1";
-  } catch {
-    return false;
+function customChatUrl(baseUrl: string) {
+  const parsed = new URL(baseUrl);
+  const local = parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1";
+  if (parsed.username || parsed.password) throw new Error("invalid_custom_url");
+  if (local) {
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new Error("invalid_custom_url");
+  } else if (parsed.protocol !== "https:") {
+    throw new Error("invalid_custom_url");
   }
+  const base = parsed.toString().replace(/\/$/, "");
+  return base.endsWith("/chat/completions") ? base : `${base}/chat/completions`;
 }
 
 async function callLocalNova(opts: {
@@ -135,8 +139,7 @@ async function callLocalNova(opts: {
   brain: NovaBrainMode;
 }): Promise<NovaChatResult> {
   const { novaSystemPrompt, inferMapIdea, stripMapIdea } = await import("./novaPersona");
-  const base = opts.config.baseUrl.replace(/\/$/, "");
-  const url = base.endsWith("/chat/completions") ? base : `${base}/chat/completions`;
+  const url = customChatUrl(opts.config.baseUrl);
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (opts.config.apiKey) headers.Authorization = `Bearer ${opts.config.apiKey}`;
   const res = await fetch(url, {

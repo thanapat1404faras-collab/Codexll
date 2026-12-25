@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { synthesizeEdge, type NeuralVoice } from "@/lib/edgeTts";
-import { allowClientRequest, readJsonLimited, sameOriginMutation } from "@/lib/netGuard";
+import { allowClientRequest, beginClientWork, endClientWork, readJsonLimited, sameOriginMutation } from "@/lib/netGuard";
 import { privateJson } from "@/lib/requireViewer";
 import { chunkSpeechText, cleanSpeechText } from "@/lib/ttsText";
 
@@ -25,10 +25,21 @@ type Body = {
 
 export async function POST(req: NextRequest) {
   if (!sameOriginMutation(req)) return privateJson({ error: "forbidden" }, 403);
-  if (!allowClientRequest(req, "tts", 90)) {
+  if (!allowClientRequest(req, "tts", 30)) {
+    return privateJson({ error: "rate_limited" }, 429);
+  }
+  if (!beginClientWork(req, "tts", 2)) {
     return privateJson({ error: "rate_limited" }, 429);
   }
 
+  try {
+    return await handleTts(req);
+  } finally {
+    endClientWork(req, "tts");
+  }
+}
+
+async function handleTts(req: NextRequest) {
   let body: Body;
   try {
     body = await readJsonLimited<Body>(req, 8_000);

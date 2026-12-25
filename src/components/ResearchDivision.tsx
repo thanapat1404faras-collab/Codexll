@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { t } from "@/lib/catalog";
+import { safeHttpUrl } from "@/lib/novaSearchShared";
 import { callResearchAi, type ResearchResult } from "@/lib/researchClient";
 import type { ZeroErrorEntry } from "@/lib/zeroError";
 import type { AppSettings, Lang } from "@/lib/types";
@@ -100,14 +101,18 @@ export default function ResearchDivision({
             </ul>
           </div>
           <div className="research-sources">
-            {result.sources.map((source) => (
-              <a key={source.url} className="research-source-card" href={source.url} target="_blank" rel="noreferrer">
+            {result.sources.map((source) => {
+              const href = safeHttpUrl(source.url);
+              if (!href) return null;
+              return (
+              <a key={href} className="research-source-card" href={href} target="_blank" rel="noopener noreferrer">
                 <b>{source.title}</b>
-                <span>{source.snippet || source.url}</span>
+                <span>{source.snippet || href}</span>
               </a>
-            ))}
-            {result.googleSearchUrl ? (
-              <a className="research-source-card" href={result.googleSearchUrl} target="_blank" rel="noreferrer">
+              );
+            })}
+            {safeHttpUrl(result.googleSearchUrl) ? (
+              <a className="research-source-card" href={safeHttpUrl(result.googleSearchUrl)} target="_blank" rel="noopener noreferrer">
                 <b>{t(lang, "ค้นต่อใน Google", "Search Google")}</b>
                 <span>{result.query}</span>
               </a>

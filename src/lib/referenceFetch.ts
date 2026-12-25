@@ -1,5 +1,6 @@
 import { getPinned, resolvePublicHost } from "./netGuard";
-import { oembedEndpoint, parseOpenGraph, REFERENCE_BLOCKED_NOTE } from "./reference";
+import { safeHttpUrl } from "./novaSearchShared";
+import { oembedEndpoint, REFERENCE_BLOCKED_NOTE } from "./reference";
 
 export type PublicFetch = {
   status: number;
@@ -8,19 +9,30 @@ export type PublicFetch = {
   finalUrl: string;
 };
 
+const OEMBED_HOSTS = new Set(["www.tiktok.com", "tiktok.com", "www.youtube.com", "youtube.com"]);
+const THUMB_HOSTS = [
+  "i.ytimg.com",
+  "img.youtube.com",
+  "i9.ytimg.com",
+  "yt3.ggpht.com",
+];
+
 export async function fetchPublicUrl(raw: string, maxBytes = 800_000): Promise<PublicFetch> {
-  let current = raw.trim();
+  let current = safeHttpUrl(raw);
+  if (!current) throw new Error("invalid_url");
   for (let hop = 0; hop < 4; hop += 1) {
     const url = new URL(current);
     if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error("invalid_protocol");
     if (url.username || url.password) throw new Error("invalid_url");
+    if (!isAllowedFetchHost(url.hostname)) throw new Error("host_not_allowed");
     const pinnedIp = await resolvePublicHost(url.hostname);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 8_000);
     try {
       const response = await getPinned(url.toString(), pinnedIp, controller.signal, maxBytes);
       if (response.status >= 300 && response.status < 400 && response.location) {
-        current = new URL(response.location, url).toString();
+        current = safeHttpUrl(new URL(response.location, url).toString());
+        if (!current) throw new Error("invalid_redirect");
         continue;
       }
       return { ...response, finalUrl: url.toString() };
@@ -50,37 +62,12 @@ export async function readReferenceLink(raw: string) {
           note: "",
           title: String(json.title || "").slice(0, 200),
           description: String(json.author_name || "").slice(0, 200),
-          thumbnailUrl: String(json.thumbnail_url || ""),
+          thumbnailUrl: allowedThumbnail(String(json.thumbnail_url || "")),
           provider: target.kind,
         };
       }
     }
-    const page = await fetchPublicUrl(target.page, 500_000);
-    if (page.status < 200 || page.status >= 300) {
-      return { ok: false as const, note: REFERENCE_BLOCKED_NOTE, title: "", description: "", thumbnailUrl: "", provider: target.kind };
-    }
-    if (/^image\//i.test(page.contentType)) {
-      return {
-        ok: true as const,
-        note: "",
-        title: "",
-        description: "",
-        thumbnailUrl: target.page,
-        provider: "image",
-      };
-    }
-    const meta = parseOpenGraph(page.body.toString("utf8"));
-    if (!meta.title && !meta.description && !meta.image) {
-      return { ok: false as const, note: REFERENCE_BLOCKED_NOTE, title: "", description: "", thumbnailUrl: "", provider: target.kind };
-    }
-    return {
-      ok: true as const,
-      note: "",
-      title: meta.title,
-      description: meta.description,
-      thumbnailUrl: meta.image,
-      provider: target.kind === "page" ? "opengraph" : target.kind,
-    };
+    return { ok: false as const, note: REFERENCE_BLOCKED_NOTE, title: "", description: "", thumbnailUrl: "", provider: target.kind };
   } catch {
     return { ok: false as const, note: REFERENCE_BLOCKED_NOTE, title: "", description: "", thumbnailUrl: "", provider: target.kind };
   }
@@ -89,8 +76,10 @@ export async function readReferenceLink(raw: string) {
 export async function fetchImageDataUrl(raw: string) {
   if (!raw) return "";
   if (raw.startsWith("data:image/")) return raw.length <= 1_800_000 ? raw : "";
+  const href = allowedThumbnail(raw);
+  if (!href) return "";
   try {
-    const image = await fetchPublicUrl(raw, 1_200_000);
+    const image = await fetchPublicUrl(href, 1_200_000);
     if (image.status < 200 || image.status >= 300) return "";
     const type = image.contentType.split(";")[0].trim().toLowerCase();
     if (!/^image\/(png|jpeg|jpg|webp)$/.test(type)) return "";
@@ -98,4 +87,24 @@ export async function fetchImageDataUrl(raw: string) {
   } catch {
     return "";
   }
+}
+
+function allowedThumbnail(raw: string) {
+  const href = safeHttpUrl(raw);
+  if (!href) return "";
+  try {
+    const host = new URL(href).hostname.toLowerCase();
+    if (THUMB_HOSTS.includes(host) || host.endsWith(".tiktokcdn.com") || host.endsWith(".tiktokcdn-us.com")) return href;
+    return "";
+  } catch {
+    return "";
+  }
+}
+
+function isAllowedFetchHost(hostname: string) {
+  const host = hostname.trim().toLowerCase().replace(/\.$/, "");
+  if (OEMBED_HOSTS.has(host)) return true;
+  if (THUMB_HOSTS.includes(host)) return true;
+  if (host.endsWith(".tiktokcdn.com") || host.endsWith(".tiktokcdn-us.com")) return true;
+  return false;
 }
