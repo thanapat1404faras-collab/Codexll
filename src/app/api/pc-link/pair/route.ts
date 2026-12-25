@@ -1,19 +1,19 @@
 import { pairPcLink } from "@/lib/pcLink";
-import { pcLinkBody, pcLinkError, pcLinkRate, pcLinkViewer } from "@/lib/pcLinkHttp";
-import { privateJson } from "@/lib/requireViewer";
+import { pcLinkBody, pcLinkError, pcLinkJson, pcLinkRate, pcLinkTokenCookie, readPcLinkToken } from "@/lib/pcLinkHttp";
 
 export const runtime = "nodejs";
 
 export async function POST(req: Request) {
   const limited = pcLinkRate("pc-link-pair", 30);
   if (limited) return limited;
-  const viewer = await pcLinkViewer(req);
-  if ("error" in viewer) return viewer.error;
-  const parsed = await pcLinkBody<{ pairCode?: string }>(req, 4000);
+  const parsed = await pcLinkBody<{ pairCode?: string; token?: string }>(req, 4000);
   if ("error" in parsed) return parsed.error;
   try {
-    const session = await pairPcLink(viewer.sub, parsed.body.pairCode);
-    return privateJson(session);
+    const session = await pairPcLink({
+      pairCode: parsed.body.pairCode,
+      token: readPcLinkToken(req, parsed.body),
+    });
+    return pcLinkJson(session, 200, pcLinkTokenCookie(session.deviceToken, req));
   } catch (err) {
     return pcLinkError(err);
   }

@@ -61,21 +61,26 @@ export async function resetPcLinkStore() {
   await sql("delete from pc_link_sessions");
 }
 
-export async function pairPcLink(ownerSub: string, pairCode?: string): Promise<PcSessionView> {
-  const wanted = normalizePairCode(pairCode || "");
+export async function pairPcLink(input?: { pairCode?: string; token?: string }): Promise<PcSessionView> {
+  const wanted = normalizePairCode(input?.pairCode || "");
   if (wanted) {
     const session = await loadByCode(wanted);
-    if (!session || session.ownerSub !== ownerSub) {
-      throw new Error("pair_not_found");
-    }
+    if (!session) throw new Error("pair_not_found");
     return viewOf(session);
   }
-  const existing = await loadByOwner(ownerSub);
-  if (existing) return viewOf(existing);
+  const existingToken = String(input?.token || "").trim();
+  if (existingToken) {
+    try {
+      return viewOf(await sessionByToken(existingToken));
+    } catch {
+      /* mint a fresh public session when the saved token is gone */
+    }
+  }
+  const deviceToken = randomBytes(24).toString("hex");
   const session: PcSession = {
-    ownerSub,
+    ownerSub: `pc:${deviceToken}`,
     pairCode: await mintPairCode(),
-    deviceToken: randomBytes(24).toString("hex"),
+    deviceToken,
     pcName: "",
     lastSeen: 0,
     runningApps: [],
@@ -84,19 +89,8 @@ export async function pairPcLink(ownerSub: string, pairCode?: string): Promise<P
     results: [],
     telemetry: null,
   };
-  try {
-    await insertSession(session);
-  } catch {
-    const raced = await loadByOwner(ownerSub);
-    if (raced) return viewOf(raced);
-    throw new Error("pc_link_error");
-  }
+  await insertSession(session);
   return viewOf(session);
-}
-
-export async function pcLinkStatus(ownerSub: string): Promise<PcSessionView | null> {
-  const session = await loadByOwner(ownerSub);
-  return session ? viewOf(session) : null;
 }
 
 export async function pcLinkStatusByToken(token: string): Promise<PcSessionView> {
@@ -122,10 +116,9 @@ export async function heartbeatPcLink(input: {
   });
 }
 
-export async function queuePcCommand(ownerSub: string, raw: unknown): Promise<PcCommand> {
+export async function queuePcCommand(token: string, raw: unknown): Promise<PcCommand> {
   return withTransaction(async (query) => {
-    const session = await loadByOwner(ownerSub, query, true);
-    if (!session) throw new Error("not_paired");
+    const session = await sessionByToken(token, query, true);
     if (!isOnline(session)) throw new Error("pc_offline");
     const command = validatePcCommand(raw);
     if (session.queue.length >= 20) session.queue.shift();
@@ -233,14 +226,6 @@ async function sessionByToken(token: string, query: SqlQuery = sql, lock = false
   const session = rows[0] ? fromRow(rows[0]) : undefined;
   if (!session || session.deviceToken !== clean) throw new Error("invalid_token");
   return session;
-}
-
-async function loadByOwner(ownerSub: string, query: SqlQuery = sql, lock = false) {
-  const rows = await query<SessionRow>(
-    `select * from pc_link_sessions where owner_sub = $1${lock ? " for update" : ""}`,
-    [ownerSub],
-  );
-  return rows[0] ? fromRow(rows[0]) : null;
 }
 
 async function loadByCode(pairCode: string) {
@@ -358,6 +343,7 @@ function sanitizeResults(input: unknown): PcResult[] {
 
 function viewOf(session: PcSession): PcSessionView {
   return {
+    paired: true,
     pairCode: session.pairCode,
     deviceToken: session.deviceToken,
     online: isOnline(session),

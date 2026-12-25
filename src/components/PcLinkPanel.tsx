@@ -60,6 +60,20 @@ export default function PcLinkPanel({ lang, compact = false }: { lang: Lang; com
     }
   }
 
+  async function downloadBat() {
+    setBusy(true);
+    try {
+      const next = session.deviceToken ? session : await pairPcLink();
+      setSession(next);
+      downloadPcLinkBat(window.location.origin, next.deviceToken);
+      setNote(t(lang, "ดาวน์โหลด NOVA-PC-Link.bat แล้ว", "Downloaded NOVA-PC-Link.bat."));
+    } catch {
+      setNote(t(lang, "ดาวน์โหลดตัวเชื่อมคอมไม่สำเร็จ", "Could not download the PC Link file."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function closeApp(name: string) {
     setBusy(true);
     try {
@@ -99,8 +113,8 @@ export default function PcLinkPanel({ lang, compact = false }: { lang: Lang; com
         <button
           type="button"
           className="primary-export"
-          disabled={!session.deviceToken}
-          onClick={() => downloadPcLinkBat(window.location.origin, session.deviceToken)}
+          disabled={busy}
+          onClick={() => void downloadBat()}
         >
           {t(lang, "ดาวน์โหลดตัวเชื่อมคอม (NOVA-PC-Link.bat)", "Download PC Link (NOVA-PC-Link.bat)")}
         </button>

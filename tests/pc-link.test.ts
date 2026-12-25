@@ -99,8 +99,18 @@ test("PC Link relay pairs, queues a safe command, and reports the result", async
   );
   assert.equal(paired.headers.get("content-type")?.includes("application/json"), true);
   const session = (await paired.json()) as { pairCode?: string; deviceToken?: string };
+  assert.equal(paired.status, 200);
   assert.match(session.pairCode || "", /^NOVA-[A-Z0-9]{4}$/);
   assert.ok(session.deviceToken);
+  assert.match(paired.headers.get("set-cookie") || "", /nova_pc_link=/);
+  assert.match(paired.headers.get("set-cookie") || "", /HttpOnly/i);
+  assert.match(paired.headers.get("set-cookie") || "", /SameSite=Lax/i);
+
+  const unpaired = await status(new Request("http://127.0.0.1/api/pc-link/status"));
+  const unpairedBody = (await unpaired.json()) as { paired?: boolean; online?: boolean };
+  assert.equal(unpaired.status, 200);
+  assert.equal(unpairedBody.paired, false);
+  assert.equal(unpairedBody.online, false);
 
   const beat = await heartbeat(
     new Request("http://127.0.0.1/api/pc-link/heartbeat", {
@@ -131,7 +141,7 @@ test("PC Link relay pairs, queues a safe command, and reports the result", async
   );
   assert.equal(beat.status, 200);
 
-  const live = await status(new Request("http://127.0.0.1/api/pc-link/status"));
+  const live = await status(new Request(`http://127.0.0.1/api/pc-link/status?token=${session.deviceToken}`));
   const liveBody = (await live.json()) as {
     online?: boolean;
     pcName?: string;
@@ -155,7 +165,7 @@ test("PC Link relay pairs, queues a safe command, and reports the result", async
     new Request("http://127.0.0.1/api/pc-link/command", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "shell", command: "calc" }),
+      body: JSON.stringify({ token: session.deviceToken, action: "shell", command: "calc" }),
     }),
   );
   assert.equal(blocked.status, 400);
@@ -165,7 +175,7 @@ test("PC Link relay pairs, queues a safe command, and reports the result", async
     new Request("http://127.0.0.1/api/pc-link/command", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "open_app", appName: "Blender" }),
+      body: JSON.stringify({ token: session.deviceToken, action: "open_app", appName: "Blender" }),
     }),
   );
   const queuedBody = (await queued.json()) as { command?: { id?: string; action?: string } };
@@ -191,7 +201,23 @@ test("PC Link relay pairs, queues a safe command, and reports the result", async
   );
   assert.equal(reported.status, 200);
 
-  const after = await status(new Request("http://127.0.0.1/api/pc-link/status"));
+  const after = await status(
+    new Request("http://127.0.0.1/api/pc-link/status", {
+      headers: { cookie: `nova_pc_link=${session.deviceToken}` },
+    }),
+  );
   const afterBody = (await after.json()) as { results?: { message?: string }[] };
   assert.match(afterBody.results?.[0]?.message || "", /Blender/);
+
+  const phone = await pair(
+    new Request("http://127.0.0.1/api/pc-link/pair", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pairCode: session.pairCode }),
+    }),
+  );
+  const phoneBody = (await phone.json()) as { deviceToken?: string; pairCode?: string };
+  assert.equal(phone.status, 200);
+  assert.equal(phoneBody.deviceToken, session.deviceToken);
+  assert.equal(phoneBody.pairCode, session.pairCode);
 });

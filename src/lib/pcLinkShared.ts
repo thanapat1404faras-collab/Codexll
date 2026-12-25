@@ -53,6 +53,7 @@ export type PcTelemetry = {
 };
 
 export type PcSessionView = {
+  paired?: boolean;
   pairCode: string;
   deviceToken: string;
   online: boolean;

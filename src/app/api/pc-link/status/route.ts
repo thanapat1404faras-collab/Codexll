@@ -1,10 +1,10 @@
-import { pcLinkStatus, pcLinkStatusByToken } from "@/lib/pcLink";
-import { pcLinkError, pcLinkRate, pcLinkViewer } from "@/lib/pcLinkHttp";
-import { privateJson } from "@/lib/requireViewer";
+import { pcLinkStatusByToken } from "@/lib/pcLink";
+import { pcLinkError, pcLinkJson, pcLinkRate, readPcLinkToken } from "@/lib/pcLinkHttp";
 
 export const runtime = "nodejs";
 
 const EMPTY = {
+  paired: false,
   pairCode: "",
   deviceToken: "",
   online: false,
@@ -19,16 +19,12 @@ const EMPTY = {
 export async function GET(req: Request) {
   const limited = pcLinkRate("pc-link-status", 600);
   if (limited) return limited;
-  const token = new URL(req.url).searchParams.get("token") || "";
-  if (token) {
-    try {
-      return privateJson(await pcLinkStatusByToken(token));
-    } catch (err) {
-      return pcLinkError(err);
-    }
+  const token = readPcLinkToken(req);
+  if (!token) return pcLinkJson(EMPTY);
+  try {
+    return pcLinkJson(await pcLinkStatusByToken(token));
+  } catch (err) {
+    if (err instanceof Error && err.message === "invalid_token") return pcLinkJson(EMPTY);
+    return pcLinkError(err);
   }
-  const viewer = await pcLinkViewer(req);
-  if ("error" in viewer) return viewer.error;
-  const session = await pcLinkStatus(viewer.sub);
-  return privateJson(session || EMPTY);
 }
