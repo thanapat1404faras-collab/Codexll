@@ -1,4 +1,4 @@
-import type { LuauScript, MapSpec, ThemeId } from "./types";
+import type { LuauScript, MapPart, MapSpec, ThemeId } from "./types";
 
 export function buildScripts(map: MapSpec, theme: ThemeId): LuauScript[] {
   return [
@@ -366,10 +366,14 @@ print("ObbyCheckpoints ready")
 `;
 }
 
-export function commandBarInstaller(map: MapSpec, scripts: LuauScript[], vfx: string): string {
+export function commandBarInstaller(map: MapSpec, scripts: LuauScript[], vfx: string, blenderPlaceholders: MapPart[] = []): string {
   const partLines = map.parts.map((p) => {
     const rgb = hexToRgb(p.color);
     return `\taddPart("${safeName(p.name)}", Vector3.new(${p.size.join(", ")}), Vector3.new(${p.position.join(", ")}), Color3.fromRGB(${rgb.join(", ")}), Enum.Material.${p.material}, ${p.anchored}, ${p.canCollide !== false})`;
+  });
+  const markerLines = blenderPlaceholders.map((p) => {
+    const rgb = hexToRgb(p.color);
+    return `\taddMarker("${safeName(p.name)}", Vector3.new(${p.size.join(", ")}), Vector3.new(${p.position.join(", ")}), Color3.fromRGB(${rgb.join(", ")}), Enum.Material.${p.material})`;
   });
 
   const scriptLines = scripts.map((s) => {
@@ -394,6 +398,8 @@ export function commandBarInstaller(map: MapSpec, scripts: LuauScript[], vfx: st
 local MAP_NAME = "${safeName(map.name)}"
 local existing = workspace:FindFirstChild(MAP_NAME)
 if existing then existing:Destroy() end
+local oldMarkers = workspace:FindFirstChild("AI_Blender_Models")
+if oldMarkers then oldMarkers:Destroy() end
 
 local model = Instance.new("Model")
 model.Name = MAP_NAME
@@ -414,7 +420,27 @@ local function addPart(name, size, pos, color, material, anchored, canCollide)
 	return p
 end
 
+local markers = Instance.new("Folder")
+markers.Name = "AI_Blender_Models"
+markers.Parent = workspace
+
+local function addMarker(name, size, pos, color, material)
+	local p = Instance.new("Part")
+	p.Name = name
+	p.Size = size
+	p.CFrame = CFrame.new(pos)
+	p.Color = color
+	p.Material = material
+	p.Anchored = true
+	p.CanCollide = false
+	p.Transparency = 0.35
+	p.Parent = markers
+	return p
+end
+
 ${partLines.join("\n")}
+
+${markerLines.join("\n")}
 
 ${vfx}
 

@@ -10,6 +10,7 @@ const REQUIRED: Record<AgentId, string[]> = {
   artist: ["style", "palette", "props"],
   vfx: ["mood", "effects"],
   builder: ["hierarchy", "parts"],
+  sculptor: ["scriptName", "models", "exports"],
   animator: ["rigs", "clips"],
   scripter: ["scripts"],
   hunter: ["ok", "issues", "checks"],
@@ -170,7 +171,7 @@ function mentionsReference(agent: AgentId, blob: string, reference: ReferenceBlu
     .filter((item) => item.length >= 3);
   if (!needles.length) return true;
   if (needles.some((item) => haystack.includes(item))) return true;
-  return agent === "hunter" || agent === "packager" || agent === "animator" || agent === "scripter" || agent === "playtester";
+  return agent === "hunter" || agent === "packager" || agent === "animator" || agent === "scripter" || agent === "playtester" || agent === "sculptor";
 }
 
 export function autonomousSystemPrompt(agent: AgentId, base: string) {

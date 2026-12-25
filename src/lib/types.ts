@@ -6,6 +6,7 @@ export type AgentId =
   | "artist"
   | "vfx"
   | "builder"
+  | "sculptor"
   | "animator"
   | "scripter"
   | "hunter"
@@ -123,6 +124,10 @@ export type ArtifactBundle = {
   map: MapSpec;
   modelNotes: string;
   modelScript: string;
+  blenderScript: string;
+  blenderBat: string;
+  blenderModels: Record<string, unknown>[];
+  blenderPlaceholders: MapPart[];
   vfxScript: string;
   scripts: LuauScript[];
   qa: {

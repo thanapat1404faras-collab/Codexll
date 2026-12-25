@@ -153,17 +153,22 @@ export function mergeGeneratedIntoMap(xml: string, artifacts: ArtifactBundle): s
     animationScripts.map((script) => scriptXml(script, ref())),
     ref,
   );
+  const blenderFolder = folderXml(
+    "AI_Blender_Models",
+    (artifacts.blenderPlaceholders ?? []).map((part) => partXml(part, ref())),
+    ref,
+  );
 
   if (parsed.kind === "place") {
     let next = xml;
-    next = insertIntoService(next, "Workspace", mapFolder + vfxFolder + animationFolder);
+    next = insertIntoService(next, "Workspace", mapFolder + vfxFolder + animationFolder + blenderFolder);
     next = insertIntoService(next, "Lighting", lightingBits);
     next = insertIntoService(next, "ServerScriptService", serverFolder);
     next = insertIntoService(next, "ReplicatedStorage", moduleFolder);
     return next;
   }
 
-  return insertIntoFirstItem(xml, mapFolder + vfxFolder + animationFolder + lightingBits + serverFolder + moduleFolder);
+  return insertIntoFirstItem(xml, mapFolder + vfxFolder + animationFolder + blenderFolder + lightingBits + serverFolder + moduleFolder);
 }
 
 type ItemNode = {

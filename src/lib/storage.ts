@@ -33,7 +33,9 @@ export function loadSettings(): AppSettings {
       astraModel: parsed.astraModel?.trim() || base.astraModel,
       pauseOnQuota: parsed.pauseOnQuota !== false,
     };
-    if (merged.pipelineRev !== PIPELINE_REV) return applyGrokCodexCoop(merged);
+    if (merged.pipelineRev !== PIPELINE_REV) {
+      return applyGrokCodexCoop({ ...merged, tokenBudget: Math.max(merged.tokenBudget || 0, 8000) });
+    }
     return merged;
   } catch {
     return defaultSettings();

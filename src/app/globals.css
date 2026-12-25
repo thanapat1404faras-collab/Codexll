@@ -698,6 +698,19 @@ img, canvas, svg { max-width: 100%; }
   white-space: pre-wrap;
 }
 
+.role-detail pre.blender-script {
+  max-height: 220px;
+}
+
+.blender-markers {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
 .viewport {
   position: relative;
   flex: 1;

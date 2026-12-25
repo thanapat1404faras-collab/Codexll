@@ -27,7 +27,7 @@ import {
   summarizeLive,
 } from "@/lib/pipeline";
 import { cleanBotName, loadBotPrefs, saveBotPrefs, type BotSpeed } from "@/lib/botVoice";
-import { ASTRA_LABEL, isQuotaError, QuotaError } from "@/lib/quota";
+import { ASTRA_LABEL, isQuotaError, QuotaError, quotaPauseText } from "@/lib/quota";
 import {
   createEvolutionState,
   evolveAfterBuild,
@@ -37,6 +37,7 @@ import {
   versionLabel,
   type AgentEvolutionState,
 } from "@/lib/evolution";
+import { blenderBatName, blenderScriptName } from "@/lib/blender";
 import { deriveMapName, normalizeReferenceFocus, REFERENCE_FOCUS_CHIPS, referencePromptLine } from "@/lib/reference";
 import { fileToDataUrl, pullReference, type ReferenceImage } from "@/lib/referenceClient";
 import {
@@ -88,6 +89,7 @@ const IDLE: Record<AgentId, NodeStatus> = {
   artist: "idle",
   vfx: "idle",
   builder: "idle",
+  sculptor: "idle",
   animator: "idle",
   scripter: "idle",
   hunter: "idle",
@@ -138,7 +140,7 @@ export default function StudioApp() {
   const [canOverwrite, setCanOverwrite] = useState(false);
   const [prefsEpoch, setPrefsEpoch] = useState(0);
   const [exportMenu, setExportMenu] = useState(false);
-  const [quotaPause, setQuotaPause] = useState<{ agent: AgentId; retryAfter: number | null; until: number | null } | null>(null);
+  const [quotaPause, setQuotaPause] = useState<{ agent: AgentId; studio: "grok" | "codex"; retryAfter: number | null; until: number | null } | null>(null);
   const [quotaLeft, setQuotaLeft] = useState<number | null>(null);
   const botRef = useRef<BotAssistantHandle>(null);
   const pausedRef = useRef(false);
@@ -271,10 +273,11 @@ export default function StudioApp() {
       } catch (err) {
         if (isQuotaError(err) && settings.pauseOnQuota) {
           const retryAfter = err instanceof QuotaError ? err.retryAfter : null;
-          setQuotaPause({ agent: "director", retryAfter, until: retryAfter != null ? Date.now() + retryAfter * 1000 : null });
+          const studio = keyForProvider(settings, "openai") ? "codex" : "grok";
+          setQuotaPause({ agent: "director", studio, retryAfter, until: retryAfter != null ? Date.now() + retryAfter * 1000 : null });
           pushEvent({
             kind: "error",
-            text: t(lang, "โควต้า GPT 6.3 Astra เต็ม — หยุดการสร้างไว้ชั่วคราวเพื่อรอโควต้ารีเซ็ต", "GPT 6.3 Astra quota is exhausted. Generation is paused until the quota resets."),
+            text: quotaPauseText(studio, lang),
           });
           return;
         }
@@ -457,17 +460,14 @@ export default function StudioApp() {
               setStatuses((s) => ({ ...s, [agent]: "waiting" }));
               setQuotaPause({
                 agent,
+                studio: AGENT_META[agent].studio,
                 retryAfter,
                 until: retryAfter != null ? Date.now() + retryAfter * 1000 : null,
               });
               pushEvent({
                 agent,
                 kind: "error",
-                text: t(
-                  lang,
-                  "โควต้า GPT 6.3 Astra เต็ม — หยุดการสร้างไว้ชั่วคราวเพื่อรอโควต้ารีเซ็ต",
-                  "GPT 6.3 Astra quota is exhausted. Generation is paused until the quota resets.",
-                ),
+                text: quotaPauseText(AGENT_META[agent].studio, lang),
               });
               quotaHit = true;
               break;
@@ -685,6 +685,16 @@ export default function StudioApp() {
     if (artifacts) downloadBytes(`${safeDownloadName(mapName || artifacts.map.name)}.rbxmx`, new TextEncoder().encode(artifacts.rbxmx));
   }
 
+  function downloadBlenderScript() {
+    if (!artifacts) return;
+    downloadBytes(blenderScriptName(mapName || artifacts.title), new TextEncoder().encode(artifacts.blenderScript));
+  }
+
+  function downloadBlenderBat() {
+    if (!artifacts) return;
+    downloadBytes(blenderBatName(mapName || artifacts.title), new TextEncoder().encode(artifacts.blenderBat));
+  }
+
   function downloadBytes(filename: string, bytes: Uint8Array) {
     const copy = new Uint8Array(bytes.byteLength);
     copy.set(bytes);
@@ -834,7 +844,7 @@ export default function StudioApp() {
       if (!mapName.trim()) setMapName(deriveMapName({ title: pulled.title, blueprint: pulled.blueprint, prompt }));
     } catch (err) {
       if (isQuotaError(err)) {
-        setRefNote(t(lang, "โควต้า GPT 6.3 Astra เต็ม — หยุดการสร้างไว้ชั่วคราวเพื่อรอโควต้ารีเซ็ต", "GPT 6.3 Astra quota is exhausted. Generation is paused until the quota resets."));
+        setRefNote(quotaPauseText(keyForProvider(settings, "openai") ? "codex" : "grok", lang));
       } else {
         setRefNote(err instanceof Error ? err.message : "reference_failed");
       }
@@ -897,7 +907,7 @@ export default function StudioApp() {
 
       {quotaPause ? (
         <div className="quota-banner" role="status">
-          <p>{t(lang, "โควต้า GPT 6.3 Astra เต็ม — หยุดการสร้างไว้ชั่วคราวเพื่อรอโควต้ารีเซ็ต", "GPT 6.3 Astra quota is exhausted. Generation is paused until the quota resets.")}</p>
+          <p>{quotaPauseText(quotaPause.studio, lang)}</p>
           {quotaLeft != null ? (
             <span>{t(lang, `ลองใหม่ได้ใน ${quotaLeft} วินาที`, `Retry in ${quotaLeft}s`)}</span>
           ) : null}
@@ -1164,6 +1174,18 @@ export default function StudioApp() {
                   )}
                   <p>{selectedOutput.summary}</p>
                   <pre>{JSON.stringify(selectedOutput.json, null, 2)}</pre>
+                  {selected === "sculptor" && artifacts?.blenderPlaceholders?.length ? (
+                    <ul className="blender-markers">
+                      {artifacts.blenderPlaceholders.map((part) => (
+                        <li key={part.id}>
+                          {part.name} · Size {part.size.join(" × ")} · CFrame {part.position.join(", ")}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                  {selected === "sculptor" && artifacts?.blenderScript ? (
+                    <pre className="blender-script">{artifacts.blenderScript}</pre>
+                  ) : null}
                 </>
               ) : (
                 <p className="muted">{t(lang, "ยังไม่มีผลลัพธ์ของบทบาทนี้", "This role has no output yet")}</p>
@@ -1219,6 +1241,26 @@ export default function StudioApp() {
                   >
                     {t(lang, "ดูสคริปต์ Luau / VFX", "View Luau / VFX scripts")}
                   </button>
+                  <button
+                    type="button"
+                    disabled={!artifacts}
+                    onClick={() => {
+                      setExportMenu(false);
+                      downloadBlenderScript();
+                    }}
+                  >
+                    {t(lang, "ดาวน์โหลดสคริปต์ Blender 5.3 (.py)", "Download Blender 5.3 script (.py)")}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!artifacts}
+                    onClick={() => {
+                      setExportMenu(false);
+                      downloadBlenderBat();
+                    }}
+                  >
+                    {t(lang, "ดาวน์โหลดตัวรัน Blender 5.3 (.bat)", "Download Blender 5.3 runner (.bat)")}
+                  </button>
                 </div>
               ) : null}
             </div>
@@ -1242,6 +1284,12 @@ export default function StudioApp() {
               {t(lang, "ดาวน์โหลดไฟล์ใหม่", "Download new file")}
             </button>
           ) : null}
+          <button className="secondary-export" type="button" onClick={downloadBlenderScript}>
+            {t(lang, "ดาวน์โหลดสคริปต์ Blender 5.3 (.py)", "Download Blender 5.3 script (.py)")}
+          </button>
+          <button className="secondary-export" type="button" onClick={downloadBlenderBat}>
+            {t(lang, "ดาวน์โหลดตัวรัน Blender 5.3 (.bat)", "Download Blender 5.3 runner (.bat)")}
+          </button>
         </div>
       ) : null}
 
@@ -1497,8 +1545,8 @@ function SettingsModal({
           <p className="muted">
             {t(
               lang,
-              "โหมดเริ่มต้น: Grok รับผู้กำกับ วางผัง ฉาก 3D แสง และทดสอบการเล่น · Codex รับสร้างแมพ แอนิเมชั่น สคริปต์ หาบัค แก้บัค และแพ็กไฟล์",
-              "Default mode: Grok handles direction, layout, 3D art, lighting, and playtest. Codex handles building, animation, scripts, bug hunting, fixes, and packaging.",
+              "โหมดเริ่มต้น: Grok รับผู้กำกับ วางผัง ฉาก 3D แสง และทดสอบการเล่น · Codex รับสร้างแมพ ปั้นโมเดล Blender 5.3 แอนิเมชั่น สคริปต์ หาบัค แก้บัค และแพ็กไฟล์",
+              "Default mode: Grok handles direction, layout, 3D art, lighting, and playtest. Codex handles building, Blender 5.3 sculpting, animation, scripts, bug hunting, fixes, and packaging.",
             )}
           </p>
           <label>
@@ -1517,7 +1565,7 @@ function SettingsModal({
               checked={draft.pauseOnQuota}
               onChange={(e) => setDraft({ ...draft, pauseOnQuota: e.target.checked })}
             />
-            {t(lang, "หยุดทันทีเมื่อโควต้า GPT 6.3 Astra เต็ม และไม่ลดรุ่นโมเดล", "Pause immediately when GPT 6.3 Astra quota is exhausted, without downgrading the model")}
+            {t(lang, "หยุดทันทีเมื่อโควต้า Grok หรือ GPT 6.3 Astra เต็ม และไม่ลดรุ่นโมเดล", "Pause immediately when Grok or GPT 6.3 Astra quota is exhausted, without downgrading the model")}
           </label>
           <p className="muted">
             {t(

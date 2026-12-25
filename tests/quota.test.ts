@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isQuotaError, isQuotaText, parseRetryAfter, QuotaError } from "../src/lib/quota.ts";
+import { isQuotaError, isQuotaText, parseRetryAfter, QuotaError, quotaPauseText } from "../src/lib/quota.ts";
 
 test("detects Astra quota and rate-limit responses", () => {
   assert.equal(isQuotaText(429, "slow down"), true);
@@ -13,6 +13,11 @@ test("reads retry-after seconds and leaves missing values empty", () => {
   assert.equal(parseRetryAfter("12"), 12);
   assert.equal(parseRetryAfter(null, "retry-after: 8"), 8);
   assert.equal(parseRetryAfter(null, "no wait"), null);
+});
+
+test("pauses both Grok and GPT 6.3 Astra when quota is exhausted", () => {
+  assert.equal(quotaPauseText("grok"), "โควต้า Grok เต็ม — หยุดการสร้างไว้ชั่วคราวเพื่อรอโควต้ารีเซ็ต");
+  assert.equal(quotaPauseText("codex"), "โควต้า GPT 6.3 Astra เต็ม — หยุดการสร้างไว้ชั่วคราวเพื่อรอโควต้ารีเซ็ต");
 });
 
 test("recognizes quota errors without treating ordinary failures as quota", () => {

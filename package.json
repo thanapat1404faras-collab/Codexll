@@ -7,7 +7,7 @@
     "build": "next build --turbopack",
     "start": "next start",
     "lint": "eslint",
-    "test": "tsx --test tests/roblox-file.test.ts tests/quota.test.ts tests/watchdog.test.ts tests/reference.test.ts tests/evolution.test.ts"
+    "test": "tsx --test tests/roblox-file.test.ts tests/quota.test.ts tests/watchdog.test.ts tests/reference.test.ts tests/evolution.test.ts tests/blender.test.ts"
   },
   "dependencies": {
     "lucide-react": "^1.96.0",

@@ -19,7 +19,7 @@ const ids = (() => {
 
 test("starts every Grok and Codex role at v1 with a baseline rule", () => {
   const state = createEvolutionState(1, ids);
-  assert.equal(AGENT_ORDER.length, 10);
+  assert.equal(AGENT_ORDER.length, 11);
   for (const agent of AGENT_ORDER) {
     assert.equal(versionLabel(state[agent]), "v1");
     assert.ok(state[agent].agentInstanceId.startsWith(agent));

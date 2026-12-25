@@ -33,6 +33,17 @@ export function parseRetryAfter(header: string | null | undefined, body = "") {
   return null;
 }
 
+export function quotaPauseText(studio: "grok" | "codex", lang: "th" | "en" = "th") {
+  if (studio === "grok") {
+    return lang === "en"
+      ? "Grok quota is exhausted. Generation is paused until the quota resets."
+      : "โควต้า Grok เต็ม — หยุดการสร้างไว้ชั่วคราวเพื่อรอโควต้ารีเซ็ต";
+  }
+  return lang === "en"
+    ? "GPT 6.3 Astra quota is exhausted. Generation is paused until the quota resets."
+    : "โควต้า GPT 6.3 Astra เต็ม — หยุดการสร้างไว้ชั่วคราวเพื่อรอโควต้ารีเซ็ต";
+}
+
 export function isQuotaError(error: unknown): error is QuotaError {
   if (error instanceof QuotaError) return true;
   if (!(error instanceof Error)) return false;

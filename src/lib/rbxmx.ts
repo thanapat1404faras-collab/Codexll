@@ -12,7 +12,7 @@ const MATERIALS: Record<MapPart["material"], number> = {
   Basalt: 788,
 };
 
-export function buildRbxmx(map: MapSpec, scripts: LuauScript[], vfxScript: string): string {
+export function buildRbxmx(map: MapSpec, scripts: LuauScript[], vfxScript: string, blenderPlaceholders: MapPart[] = []): string {
   let ref = 0;
   const next = () => `RBX${ref++}`;
   const items: string[] = [];
@@ -70,6 +70,15 @@ export function buildRbxmx(map: MapSpec, scripts: LuauScript[], vfxScript: strin
           ${colorSequence(emitter.color)}
         </Properties>
       </Item>
+    </Item>`);
+  }
+
+  if (blenderPlaceholders.length) {
+    const folderRef = next();
+    const markers = blenderPlaceholders.map((part) => partXml(part, next())).join("\n");
+    children.push(`<Item class="Folder" referent="${folderRef}">
+      <Properties><string name="Name">AI_Blender_Models</string></Properties>
+      ${markers}
     </Item>`);
   }
 

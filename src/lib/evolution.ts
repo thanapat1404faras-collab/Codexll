@@ -38,6 +38,7 @@ const BASELINE_RULES: Record<AgentId, string> = {
   artist: "ใช้พาร์ตและสีที่อ่าน silhouette ได้ และยึดพร็อพหลักไว้กับพื้น",
   vfx: "ตั้งแสง หมอก และพาร์ติเคิลให้อ่านทางเดินได้ทั้งกลางวันและกลางคืน",
   builder: "จัด Part ด้วย CFrame ที่ Anchored และไม่ให้ชิ้นส่วนซ้อนทับ",
+  sculptor: "ปั้นโมเดลด้วยสเกล 1 stud = 0.28 เมตร แล้วส่งออก FBX และ GLB",
   animator: "ใช้ Motor6D และ AnimationController ให้ริกนิ่งก่อนเล่นคลิป",
   scripter: "ใส่ guard กัน nil และแยกสคริปต์บูตออกจากลูปเกม",
   hunter: "ตรวจ syntax จำนวนพาร์ต การซ้อนทับ และสคริปต์ที่ไม่มี parent",
@@ -70,6 +71,11 @@ const UPGRADE_RULES: Record<AgentId, string[]> = {
     "จัด Part ด้วย CFrame.fromMatrix และปัดตำแหน่งให้ลงกริด",
     "ตั้ง CanCollide ตามหน้าที่ของพาร์ต ไม่เปิดชนทุกชิ้น",
     "รวมชิ้นตกแต่งเล็กไว้ใต้โมเดลเดียวเพื่อลดจำนวนอินสแตนซ์",
+  ],
+  sculptor: [
+    "ใส่ Bevel และ Subdivision ก่อน unwrap UV",
+    "ใช้ Principled BSDF ให้ตรงกับสีฐาน ความหยาบ โลหะ และการเรืองแสง",
+    "ส่งออกทีละโมเดลเข้าโฟลเดอร์ exports",
   ],
   animator: [
     "รีเซ็ต Motor6D.Transform ก่อนเริ่มคลิปใหม่",

@@ -2,6 +2,7 @@ import { auditBundle } from "./audit";
 import { AGENT_META, keyForProvider, routeModel, SYSTEM_PROMPTS } from "./catalog";
 import { buildAnimationScripts, buildScripts, commandBarInstaller, modelBuilderScript, vfxSource } from "./luau";
 import { buildMap, detectTheme, themeTitle } from "./maps";
+import { blenderBatName, blenderPlaceholders, blenderScriptName, buildBlenderBat, buildBlenderScript, designHeroModels } from "./blender";
 import { applyReference, normalizeReferenceFocus, referenceTheme, type ReferenceFocus } from "./reference";
 import { buildRbxmx } from "./rbxmx";
 import { compactJson, estimateTokens } from "./tokens";
@@ -131,6 +132,7 @@ function demoJson(
               { name: "HeroProp", notes: "built from Parts" },
               { name: "Landmark", notes: "readable silhouette" },
             ]),
+        models: designHeroModels(title, { palette: asReference(prior.reference)?.colorPalette, props: asReference(prior.reference)?.props }, buildMap("fantasy", title), asReference(prior.reference)),
         mood: asReference(prior.reference)?.mood || title,
       };
     case "vfx":
@@ -149,6 +151,17 @@ function demoJson(
         parts: [{ name: "SpawnPad", pos: [0, 1, 0], size: [12, 1, 12] }],
         notes: `${parts} planned parts${referenceLine(prior)}`,
       };
+    case "sculptor": {
+      const models = designHeroModels(title, prior, buildMap("fantasy", title), asReference(prior.reference));
+      return {
+        scriptName: blenderScriptName(title),
+        collection: title,
+        studMeters: 0.28,
+        models,
+        exports: ["fbx", "glb"],
+        batName: blenderBatName(title),
+      };
+    }
     case "animator":
       return {
         rigs: ["Motor6D", "AnimationController"],
@@ -216,11 +229,12 @@ function demoSummary(agent: AgentId, lang: Lang, title: string, theme: string, p
     artist: `ตัดสินใจสไตล์และโทนสีของ “${title}” · สร้างรายการพร็อพ 3D และจุดสังเกตที่อ่าน silhouette ได้ · ผ่านการตรวจสอบแล้ว`,
     vfx: `ตัดสินใจบรรยากาศธีม ${theme} · สร้างพาร์ติเคิล แสง หมอก และโทนสีของฉาก · ผ่านการตรวจสอบแล้ว`,
     builder: `ตัดสินใจลำดับชั้น Workspace/AI_Generated_Map · สร้าง ${parts} พาร์ตพร้อมตำแหน่งและขนาด · ผ่านการตรวจสอบแล้ว`,
+    sculptor: `ตัดสินใจปั้นโมเดลฮีโร่ด้วยสเกล 1 stud = 0.28 เมตร · สร้างสคริปต์ Blender 5.3 ตัวรัน และจุดยึด AI_Blender_Models · ผ่านการตรวจสอบแล้ว`,
     animator: `ตัดสินใจใช้ Motor6D, Keyframe, Tween และ AnimationController · สร้างคลิป IdleBob และ GateSwing · ผ่านการตรวจสอบแล้ว`,
     scripter: `ตัดสินใจแยกสคริปต์บูต ค่าคงที่ และลูปเกม · สร้าง Luau ใน ServerScriptService และ ReplicatedStorage · ผ่านการตรวจสอบแล้ว`,
     hunter: `ตัดสินใจตรวจ syntax จำนวนพาร์ต การซ้อนทับ และ Performance · สร้างรายการตรวจและไม่พบบัคค้าง · ผ่านการตรวจสอบแล้ว`,
     playtester: `ตัดสินใจว่าเส้นทางของ “${title}” อ่านง่ายและมีจุดหมายชัด · สร้างบันทึกการเล่นโดยไม่พบจุดติด · ผ่านการตรวจสอบแล้ว`,
-    packager: `ตัดสินใจแพ็กงานที่ผ่านการตรวจแล้ว · สร้างไฟล์ .rbxl / .rbxlx พร้อม AI_Generated_Map, AI_VFX, AI_Scripts และ AI_Animations · ผ่านการตรวจสอบแล้ว`,
+    packager: `ตัดสินใจแพ็กงานที่ผ่านการตรวจแล้ว · สร้างไฟล์ .rbxl / .rbxlx พร้อม AI_Generated_Map, AI_VFX, AI_Scripts, AI_Animations และ AI_Blender_Models · ผ่านการตรวจสอบแล้ว`,
   };
   const en: Record<AgentId, string> = {
     director: `Set the concept, theme, and rules for “${title}”.`,
@@ -228,6 +242,7 @@ function demoSummary(agent: AgentId, lang: Lang, title: string, theme: string, p
     artist: `Designed scenery, models, and color for ${title}.`,
     vfx: `Designed effects, lighting, and atmosphere for the ${theme} theme.`,
     builder: `Built ${parts} parts into Workspace.`,
+    sculptor: `Sculpted hero models in Blender 5.3 and exported FBX and GLB.`,
     animator: `Built animation, poses, and movement for the map.`,
     scripter: `Wrote Luau gameplay systems and events.`,
     hunter: `Checked for bugs, broken code, overlapping parts, and performance.`,
@@ -256,9 +271,15 @@ export function assembleArtifacts(
   const scripts = [...buildScripts(map, theme), ...buildAnimationScripts(map, theme)];
   const vfx = vfxSource(map, theme);
   const modelScript = modelBuilderScript(map);
+  const artistModels = Array.isArray(outputs.artist?.json?.models) ? outputs.artist.json : null;
+  const sculptorModels = Array.isArray(outputs.sculptor?.json?.models) ? outputs.sculptor.json : null;
+  const blenderModels = designHeroModels(String(title), artistModels ?? sculptorModels ?? outputs.artist?.json ?? {}, map, reference);
+  const blenderScript = buildBlenderScript({ mapName: String(title), models: blenderModels });
+  const blenderBat = buildBlenderBat(String(title));
+  const placeholders = blenderPlaceholders(blenderModels);
   const qa = auditBundle(map, scripts);
-  const rbxmx = buildRbxmx(map, scripts, vfx);
-  const commandBar = commandBarInstaller(map, scripts, vfx);
+  const rbxmx = buildRbxmx(map, scripts, vfx, placeholders);
+  const commandBar = commandBarInstaller(map, scripts, vfx, placeholders);
   return {
     title: String(title),
     prompt,
@@ -269,6 +290,10 @@ export function assembleArtifacts(
     map,
     modelNotes: outputs.builder?.summary ?? outputs.artist?.summary ?? "",
     modelScript,
+    blenderScript,
+    blenderBat,
+    blenderModels,
+    blenderPlaceholders: placeholders,
     vfxScript: vfx,
     scripts,
     qa,

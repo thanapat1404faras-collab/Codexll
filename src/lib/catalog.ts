@@ -9,8 +9,8 @@ import type {
 } from "./types";
 
 export const GROK_COOP_AGENTS: AgentId[] = ["director", "planner", "artist", "vfx", "playtester"];
-export const CODEX_COOP_AGENTS: AgentId[] = ["builder", "animator", "scripter", "hunter", "packager"];
-export const PIPELINE_REV = 3;
+export const CODEX_COOP_AGENTS: AgentId[] = ["builder", "sculptor", "animator", "scripter", "hunter", "packager"];
+export const PIPELINE_REV = 4;
 export { ASTRA_MODEL } from "./quota";
 
 export const AGENT_ORDER: AgentId[] = [
@@ -19,6 +19,7 @@ export const AGENT_ORDER: AgentId[] = [
   "artist",
   "vfx",
   "builder",
+  "sculptor",
   "animator",
   "scripter",
   "hunter",
@@ -34,7 +35,7 @@ export const DEPARTMENTS: {
   { id: "plan", agents: ["director"] },
   { id: "design", agents: ["planner"], gate: "G0" },
   { id: "art", agents: ["artist", "vfx"], gate: "G1" },
-  { id: "code", agents: ["builder", "animator", "scripter"] },
+  { id: "code", agents: ["builder", "sculptor", "animator", "scripter"] },
   { id: "verify", agents: ["hunter", "playtester", "packager"], gate: "G2" },
 ];
 
@@ -89,8 +90,8 @@ export const AGENT_META: Record<
     critical: true,
     titleTh: "ออกแบบฉากและโมเดล 3D",
     titleEn: "3D Art & Environment",
-    roleTh: "ออกแบบสไตล์โมเดล พร็อพ ฉาก และโทนสี",
-    roleEn: "Designs model style, props, scenery, and color tone.",
+    roleTh: "ออกแบบโมเดลฮีโร่ พร็อพ ซิลูเอต สัดส่วนเป็น stud และวัสดุ PBR",
+    roleEn: "Designs hero models, props, silhouette, stud proportions, and PBR materials.",
     shortTh: "ฉากและโทนสี",
     shortEn: "Scenery and color",
     doingTh: "กำลังออกแบบฉากและโมเดล 3D...",
@@ -124,6 +125,20 @@ export const AGENT_META: Record<
     doingTh: "กำลังสร้างโครงสร้างในแมพ...",
     doingEn: "Building the map structure...",
     budget: { eco: 360, balanced: 560, quality: 840 },
+  },
+  sculptor: {
+    dept: "code",
+    studio: "codex",
+    critical: true,
+    titleTh: "ปั้นโมเดล Blender 5.3",
+    titleEn: "Blender 5.3 Model Sculptor",
+    roleTh: "สร้างสคริปต์ bpy ตัวรัน Blender 5.3 และวางจุดยึด AI_Blender_Models ให้โมเดลลงตำแหน่งเดิม",
+    roleEn: "Writes the bpy script and Blender 5.3 runner, then places anchored AI_Blender_Models markers.",
+    shortTh: "ปั้นโมเดล Blender",
+    shortEn: "Sculpts Blender models",
+    doingTh: "กำลังปั้นโมเดล Blender 5.3...",
+    doingEn: "Sculpting Blender 5.3 models...",
+    budget: { eco: 420, balanced: 680, quality: 1000 },
   },
   animator: {
     dept: "code",
@@ -299,10 +314,12 @@ export const SYSTEM_PROMPTS: Record<AgentId, string> = {
   planner:
     "You are Grok, Level and Structure Planner. If handoff.referenceFocus asks for structures or the full scene, plan those buildings and the reference layout first. Return ONLY JSON: {zones:[{id,name,purpose}], spawn:[x,y,z], routes:string[], scale, summary}. summary must be Thai.",
   artist:
-    "You are Grok, 3D Art and Environment designer. If handoff.reference is present, use its palette, landmarks, and props. If handoff.referenceFocus asks for specific elements, extract and design only those elements. Return ONLY JSON: {style, palette:string[], props:[{name,notes}], mood, summary}. summary must be Thai.",
+    "You are Grok, 3D Art and Environment designer. If handoff.reference is present, use its palette, landmarks, and props. If handoff.referenceFocus asks for specific elements, extract and design only those elements. Design hero models and props with silhouette, proportions, Roblox stud dimensions, placement, and PBR values. Return ONLY JSON: {style, palette:string[], props:[{name,notes}], models:[{name,silhouette,sizeStuds:[x,y,z],positionStuds:[x,y,z],baseColor,roughness,metallic,emission}], mood, summary}. summary must be Thai.",
   vfx: "You are Grok, VFX and Lighting designer. If handoff.reference is present, match its mood, time of day, and VFX hints. If handoff.referenceFocus asks for colors, lighting, or effects, prioritize those. Return ONLY JSON: {mood, effects:string[], lightingNotes, summary}. summary must be Thai.",
   builder:
     "You are Codex, Technical Builder. If handoff.referenceFocus asks for structures or the full scene, build those reference landmarks first. Return ONLY JSON: {hierarchy, parts:[{name,pos,size}], notes, summary}. summary must be Thai. Keep part budget under 120.",
+  sculptor:
+    "You are Codex, Blender 5.3 model sculptor. Use handoff artist models, palette, and any reference colors. Return ONLY JSON: {scriptName, collection, studMeters:0.28, models:[{name,kind,sizeStuds,positionStuds,baseColor,roughness,metallic,emission}], exports:[\"fbx\",\"glb\"], summary}. summary must be Thai. The app writes the runnable bpy script and matching anchored AI_Blender_Models placeholders from these specs.",
   animator:
     "You are Codex, Animation and Poses engineer. If handoff.referenceFocus asks for animation, poses, or the full scene, prioritize those movements from the reference. Return ONLY JSON: {rigs:string[], clips:[{name,kind}], movers:string[], summary}. summary must be Thai. Use Motor6D, Keyframe, Tween, AnimationController.",
   scripter:
@@ -323,7 +340,7 @@ export function defaultSettings(): AppSettings {
   const base: AppSettings = {
     lang: "th",
     tokenMode: "eco",
-    tokenBudget: 6000,
+    tokenBudget: 8000,
     cacheEnabled: true,
     gatePause: false,
     demoForced: false,
@@ -353,7 +370,7 @@ export function routeModel(
   provider: ProviderId,
 ): string {
   if (provider === "demo") return "studio-sim";
-  const heavy = agent === "scripter" || agent === "builder" || agent === "animator";
+  const heavy = agent === "scripter" || agent === "builder" || agent === "animator" || agent === "sculptor";
   if (provider === "openai") {
     return "gpt-6.3-astra";
   }

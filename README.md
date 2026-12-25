@@ -6,7 +6,9 @@ A dark, Thai-first multi-agent dashboard that reads a Roblox Studio map file, ex
 
 ## Features
 
-- Default **Grok + Codex Co-op** pipeline: Grok directs, plans, designs 3D/VFX, and playtests; Codex builds, animates, scripts, hunts bugs, fixes, and packs `.rbxl` / `.rbxlx`
+- Default **Grok + Codex Co-op** pipeline: Grok directs, plans, designs 3D/VFX, and playtests; Codex builds, sculpts Blender 5.3 models, animates, scripts, hunts bugs, fixes, and packs `.rbxl` / `.rbxlx`
+- After a build, the export menu can download `blender53_<map>.py` and a Windows `.bat` that runs Blender 5.3 in the background and exports `.fbx` and `.glb` models. The map file also gets anchored markers in `AI_Blender_Models` with the same size and CFrame
+- If Grok or GPT 6.3 Astra hits a quota or 429 error, critical steps pause until the quota resets. Only clearly tagged supporting tasks use `ไม่ใช้โควต้า · งานเสริม`
 - Quality gates G0 / G1 / G2 and live node states
 - Prompt console with Thai quick-start templates
 - Named Bot assistant with text chat, wake-word, push-to-talk, microphone selector, and a live mic meter

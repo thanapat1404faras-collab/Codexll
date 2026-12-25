@@ -51,6 +51,23 @@ function artifacts(): ArtifactBundle {
     },
     modelNotes: "",
     modelScript: "",
+    blenderScript: "",
+    blenderBat: "",
+    blenderModels: [],
+    blenderPlaceholders: [
+      {
+        id: "blender-0",
+        name: "HeroProp",
+        shape: "block",
+        size: [6, 10, 6],
+        position: [-16, 5, 18],
+        color: "#55e6ff",
+        material: "Neon",
+        anchored: true,
+        transparency: 0.35,
+        canCollide: false,
+      },
+    ],
     vfxScript: "print('vfx')",
     scripts: [
       { name: "Main", className: "Script", parent: "ServerScriptService", source: "print('ai')" },
@@ -92,6 +109,10 @@ test("merges AI content into xml and binary places and round-trips", () => {
   assert.match(xmlText, /KeepMe/);
   assert.match(xmlText, /AI_Generated_Map/);
   assert.match(xmlText, /AI_Animations/);
+  assert.match(xmlText, /AI_Blender_Models/);
+  assert.match(xmlText, /HeroProp/);
+  assert.match(xmlText, /<X>-16<\/X><Y>5<\/Y><Z>18<\/Z>/);
+  assert.match(xmlText, /<X>6<\/X><Y>10<\/Y><Z>6<\/Z>/);
   assert.match(xmlText, /TweenMover/);
   assert.match(xmlText, /เมืองอนาคต/);
   assert.match(xmlText, /<Meta name="MapName">เมืองอนาคต<\/Meta>/);
@@ -107,6 +128,8 @@ test("merges AI content into xml and binary places and round-trips", () => {
   assert.match(reopenedXml, /KeepMe/);
   assert.match(reopenedXml, /AI_Generated_Map/);
   assert.match(reopenedXml, /AI_Animations/);
+  assert.match(reopenedXml, /AI_Blender_Models/);
+  assert.match(reopenedXml, /HeroProp/);
   assert.match(reopenedXml, /AI_Pad/);
   const binaryAgain = parseRobloxFile(binarySaved.bytes, "place.rbxl");
   assert.ok(binaryAgain.preview.parts.some((part) => part.name === "KeepMe"));
