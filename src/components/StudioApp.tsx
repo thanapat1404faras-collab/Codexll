@@ -11,6 +11,7 @@ import {
   Sparkles,
   Square,
 } from "lucide-react";
+import BotAssistant from "./BotAssistant";
 import FlowBoard from "./FlowBoard";
 import {
   StudioConnectModal,
@@ -38,6 +39,7 @@ import {
   resolveProvider,
   summarizeLive,
 } from "@/lib/pipeline";
+import { cleanBotName, loadBotPrefs } from "@/lib/botVoice";
 import { loadSettings, readCache, saveSettings, writeCache } from "@/lib/storage";
 import {
   buildStudioBundle,
@@ -118,6 +120,8 @@ export default function StudioApp() {
   const [pushing, setPushing] = useState(false);
   const [syncNote, setSyncNote] = useState("");
   const [scriptPick, setScriptPick] = useState(0);
+  const [botName, setBotName] = useState("NOVA");
+  const [exportPane, setExportPane] = useState<"files" | "bridge">("files");
   const pausedRef = useRef(false);
   const stopRef = useRef(false);
   const gateRef = useRef<(() => void) | null>(null);
@@ -127,6 +131,7 @@ export default function StudioApp() {
 
   useEffect(() => {
     setSettings(loadSettings());
+    setBotName(loadBotPrefs().name);
     setHydrated(true);
   }, []);
 
@@ -167,8 +172,10 @@ export default function StudioApp() {
     setWaitingGate(null);
   }
 
-  async function runWorkflow() {
-    if (!prompt.trim() || running) return;
+  async function runWorkflow(promptOverride?: string) {
+    const jobPrompt = (promptOverride ?? prompt).trim();
+    if (!jobPrompt || running) return;
+    if (promptOverride) setPrompt(promptOverride);
     stopRef.current = false;
     pausedRef.current = false;
     setPaused(false);
@@ -183,7 +190,7 @@ export default function StudioApp() {
 
     const nextOutputs: Partial<Record<AgentId, AgentOutput>> = {};
     let handoff: Record<string, unknown> = {
-      prompt: prompt.slice(0, 240),
+      prompt: jobPrompt.slice(0, 240),
       existingMap: uploadedMap?.summary ?? null,
     };
     let tokensIn = 0;
@@ -232,7 +239,7 @@ export default function StudioApp() {
 
         const cfg = resolveProvider(settings, agent);
         const cacheKey = hashKey(
-          compactJson({ agent, prompt, mode: settings.tokenMode, provider: cfg.provider, model: cfg.model, handoff }),
+          compactJson({ agent, prompt: jobPrompt, mode: settings.tokenMode, provider: cfg.provider, model: cfg.model, handoff }),
         );
 
         let output: AgentOutput;
@@ -251,10 +258,10 @@ export default function StudioApp() {
           tokensSaved += AGENT_META[agent].budget[settings.tokenMode];
         } else if (cfg.provider === "demo" || agent === "packager" || agent === "qa") {
           await sleep(agent === "packager" ? 420 : 700);
-          output = demoOutput(agent, prompt, lang, handoff);
+          output = demoOutput(agent, jobPrompt, lang, handoff);
           if (cfg.provider !== "demo" && agent !== "packager") {
             try {
-              const liveOut = await runLive(agent, cfg, prompt, handoff, settings.tokenMode);
+              const liveOut = await runLive(agent, cfg, jobPrompt, handoff, settings.tokenMode);
               output = liveOut;
             } catch (err) {
               const msg = err instanceof Error ? err.message : "live_failed";
@@ -264,12 +271,12 @@ export default function StudioApp() {
           }
         } else {
           try {
-            output = await runLive(agent, cfg, prompt, handoff, settings.tokenMode);
+            output = await runLive(agent, cfg, jobPrompt, handoff, settings.tokenMode);
           } catch (err) {
             const msg = err instanceof Error ? err.message : "live_failed";
             setErrors((e) => [...e, `${AGENT_META[agent].titleTh}: ${msg}`]);
             setStatuses((s) => ({ ...s, [agent]: "error" }));
-            output = demoOutput(agent, prompt, lang, handoff);
+            output = demoOutput(agent, jobPrompt, lang, handoff);
             output.summary = `${output.summary} · ${t(lang, "ใช้ผลจำลองแทน", "used demo fallback")}`;
           }
         }
@@ -278,7 +285,7 @@ export default function StudioApp() {
           writeCache(cacheKey, compactJson(output.json));
         }
 
-        const naive = estimateTokens(prompt) * 6 + 400;
+        const naive = estimateTokens(jobPrompt) * 6 + 400;
         tokensSaved += Math.max(0, naive - (output.tokensIn + output.tokensOut));
         tokensIn += output.tokensIn;
         tokensOut += output.tokensOut;
@@ -311,7 +318,7 @@ export default function StudioApp() {
           const key = vendor === "tripo" ? settings.tripoKey : settings.meshyKey;
           if (vendor && key) {
             try {
-              model3dUrl = await call3d({ vendor, apiKey: key, prompt: prompt.slice(0, 200) });
+              model3dUrl = await call3d({ vendor, apiKey: key, prompt: jobPrompt.slice(0, 200) });
               model3dNote = model3dUrl
                 ? t(lang, `ได้โมเดลจาก ${vendor}`, `Received a model from ${vendor}`)
                 : t(lang, `${vendor} ยังประมวลผลไม่เสร็จ ใช้ procedural แทน`, `${vendor} is still processing; using procedural fallback`);
@@ -333,7 +340,7 @@ export default function StudioApp() {
       }
 
       if (!stopRef.current) {
-        const bundle = assembleArtifacts(prompt, lang, nextOutputs, model3dUrl, model3dNote);
+        const bundle = assembleArtifacts(jobPrompt, lang, nextOutputs, model3dUrl, model3dNote);
         if (!settings.enabled.qa) {
           bundle.qa.issues.push(t(lang, "ข้าม QA ตามที่ปิดโหนด", "QA was skipped"));
         }
@@ -497,7 +504,6 @@ export default function StudioApp() {
   }
 
   const selectedMeta = selected ? AGENT_META[selected] : null;
-  const selectedOut = selected ? outputs[selected] : undefined;
   const selectedCfg = selected ? resolveProvider(settings, selected) : null;
   const activeAgents = AGENT_ORDER.filter((id) => statuses[id] === "running" || statuses[id] === "waiting");
   const doneCount = AGENT_ORDER.filter((id) => statuses[id] === "done" || statuses[id] === "skipped").length;
@@ -529,11 +535,26 @@ export default function StudioApp() {
           <span className="logo-mark">RF</span>
           <div>
             <strong>Roblox AI Studio Flow</strong>
-            <small>{t(lang, "สตูดิโอหลายเอเจนต์สำหรับสร้างแมพ", "Multi-agent studio for Roblox maps")}</small>
+            <small>{t(lang, "ศูนย์บัญชาการสร้างแมพแนวอนาคต", "Futuristic map command center")}</small>
           </div>
         </div>
+        <label className="bot-pill">
+          <span>{t(lang, "ชื่อ Bot", "Bot")}</span>
+          <input
+            value={botName}
+            maxLength={24}
+            onChange={(e) => setBotName(e.target.value)}
+            onBlur={() => setBotName(cleanBotName(botName))}
+            aria-label={t(lang, "ตั้งชื่อ Bot", "Bot name")}
+          />
+        </label>
         <div className="top-pills">
-          <span className={`live-dot ${running ? "on" : ""}`} title={t(lang, "สถานะทีม AI", "AI team status")}>{running ? "LIVE" : t(lang, "พร้อม", "READY")}</span>
+          <span className={`live-dot ${running ? "on" : ""}`} title={t(lang, "กำลังทำงานอยู่ตอนนี้", "Running right now")}>
+            {overallStatus}
+          </span>
+          <button className="pill" type="button" onClick={() => setSettingsOpen(true)} title={t(lang, "เลือกผู้ให้บริการ AI", "Choose an AI provider")}>
+            {providerChip}
+          </button>
           {(["eco", "balanced", "quality"] as TokenMode[]).map((mode) => (
             <button
               key={mode}
@@ -557,22 +578,6 @@ export default function StudioApp() {
           ))}
         </div>
         <div className="top-actions">
-          <button
-            className="icon-btn connect-btn"
-            type="button"
-            onClick={() => fileRef.current?.click()}
-            title={t(lang, "เลือกไฟล์แมพ .rbxlx หรือ .rbxmx จากเครื่อง", "Choose a .rbxlx or .rbxmx map file")}
-          >
-            {t(lang, "ใส่ไฟล์แมพ (.rbxlx / .rbxmx)", "Upload map (.rbxlx / .rbxmx)")}
-          </button>
-          <button
-            className="icon-btn"
-            type="button"
-            onClick={() => setConnectOpen(true)}
-            title={t(lang, "ทางเลือกขั้นสูง ใช้ปลั๊กอินและสะพานบนเครื่อง", "Advanced option using the plugin and local bridge")}
-          >
-            {t(lang, "เชื่อมแบบ Live Bridge (ขั้นสูง)", "Live Bridge (advanced)")}
-          </button>
           <button className="icon-btn" type="button" onClick={() => updateSettings({ lang: lang === "th" ? "en" : "th" })}>
             {lang === "th" ? "EN" : "TH"}
           </button>
@@ -600,70 +605,14 @@ export default function StudioApp() {
       </div>
 
       <div className="workspace">
-        <aside className="rail left">
-          <section className="activity-mirror">
-            <h3>{t(lang, "กำลังทำงานอยู่ตอนนี้", "Running right now")}</h3>
-            <p className="stat-title">{overallStatus}</p>
-            {activeAgents.length === 0 ? (
-              <p className="muted">{t(lang, "ยังไม่มีเอเจนต์ที่กำลังทำ", "No agent is working")}</p>
-            ) : (
-              activeAgents.map((id) => (
-                <p key={id} className="now-line"><i />{lang === "th" ? AGENT_META[id].titleTh : AGENT_META[id].titleEn} — {lang === "th" ? AGENT_META[id].doingTh : AGENT_META[id].doingEn}</p>
-              ))
-            )}
-            <div className="chip-row">
-              <span className="chip">{providerChip}</span>
-              <span className="chip">{tokenChip}</span>
-              <span className="chip">{studioChip}</span>
+        <section className="zone zone-command">
+          <header className="zone-label">
+            <b>1</b>
+            <div>
+              <strong>{t(lang, "ไฟล์แมพ & พูดคุยกับ Bot", "Map file & Bot chat")}</strong>
+              <small>{t(lang, "ใส่แมพ พิมพ์คำสั่ง หรือเรียกชื่อ Bot", "Upload a map, type a command, or call the Bot")}</small>
             </div>
-          </section>
-          <section>
-            <h3>{t(lang, "โปรเจกต์", "Project")}</h3>
-            <p className="stat-title">{artifacts?.title || t(lang, "ยังไม่มีแมพ", "No map yet")}</p>
-            <p className="muted">{t(lang, "Roblox Studio · แมพ / โมเดล / VFX / Luau", "Roblox Studio · map / models / VFX / Luau")}</p>
-          </section>
-          <section>
-            <h3>{t(lang, "เซสชันและ Token", "Session & tokens")}</h3>
-            <div className="meter">
-              <span>context {usage.contextPct}%</span>
-              <i style={{ width: `${usage.contextPct}%` }} />
-            </div>
-            <ul className="stats">
-              <li><span>{t(lang, "ใช้ไป", "Used")}</span><b>{usage.tokensIn + usage.tokensOut}</b></li>
-              <li><span>{t(lang, "ประหยัด", "Saved")}</span><b>{savedPercent(usage.tokensIn + usage.tokensOut, usage.tokensSaved)}%</b></li>
-              <li><span>{t(lang, "งบสูงสุด", "Budget")}</span><b>{settings.tokenBudget}</b></li>
-              <li><span>{t(lang, "ค่าใช้จ่าย", "Cost")}</span><b>${usage.costUsd.toFixed(2)}</b></li>
-            </ul>
-          </section>
-          <section>
-            <h3>{t(lang, "ผู้ให้บริการ", "Providers")}</h3>
-            <p className="chip">{settings.global.provider} · {settings.global.model}</p>
-            <p className="muted">{live ? t(lang, "มีคีย์ในเครื่องนี้", "Keys stay in this browser") : t(lang, "ยังไม่มีคีย์ ใช้โหมดจำลอง", "No key yet, demo mode is on")}</p>
-          </section>
-          <details className="agent-toggles">
-            <summary>{t(lang, "เปิด/ปิดเอเจนต์ เพื่อประหยัด Token", "Turn agents on or off to save tokens")}</summary>
-            <div className="toggle-list">
-              {AGENT_ORDER.map((id) => (
-                <label key={id} title={lang === "th" ? AGENT_META[id].shortTh : AGENT_META[id].shortEn}>
-                  <input
-                    type="checkbox"
-                    checked={settings.enabled[id]}
-                    onChange={(e) =>
-                      updateSettings({ enabled: { ...settings.enabled, [id]: e.target.checked } })
-                    }
-                  />
-                  {lang === "th" ? AGENT_META[id].titleTh : AGENT_META[id].titleEn}
-                </label>
-              ))}
-            </div>
-          </details>
-        </aside>
-
-        <section className="console">
-          <div className="panel-head">
-            <h2>{t(lang, "คำสั่ง / Prompt", "Prompt console")}</h2>
-            <span className="muted">{t(lang, "ใส่ไฟล์แมพ แล้วสั่งทีม AI", "Upload a map, then instruct the AI team")}</span>
-          </div>
+          </header>
           <input
             ref={fileRef}
             type="file"
@@ -725,7 +674,7 @@ export default function StudioApp() {
             <button
               className="primary"
               type="button"
-              onClick={runWorkflow}
+              onClick={() => runWorkflow()}
               disabled={running}
               title={t(lang, "ให้ทีม AI สร้างแมพ โมเดล แสง และสคริปต์จากไอเดียนี้", "Ask the AI team to build the map, models, lighting, and scripts from this idea")}
             >
@@ -741,38 +690,58 @@ export default function StudioApp() {
               {t(lang, "หยุด", "Stop")}
             </button>
           </div>
-          {artifacts ? (
-            <button className="download-map" type="button" onClick={downloadUpdatedMap}>
-              <Download size={16} />
-              {mergedFile
-                ? t(lang, "ดาวน์โหลดไฟล์แมพที่อัปเดตแล้ว (.rbxlx / .rbxmx)", "Download updated map (.rbxlx / .rbxmx)")
-                : t(lang, "ดาวน์โหลดไฟล์แมพใหม่ (.rbxmx)", "Download new map (.rbxmx)")}
-            </button>
-          ) : null}
           {waitingGate ? (
             <button className="gate-wait" type="button" onClick={() => gateRef.current?.()}>
               {t(lang, `ยืนยันเกต ${waitingGate} เพื่อไปต่อ`, `Confirm gate ${waitingGate} to continue`)}
             </button>
           ) : null}
-          <div className="reports">
-            <h3>{t(lang, "รายงานเอเจนต์", "Agent reports")}</h3>
-            {reports.length === 0 ? (
-              <p className="muted">{t(lang, "ยังไม่มีรายงาน โหมดจำลองพร้อมรันโดยไม่ต้องใส่คีย์", "No reports yet. Demo mode runs without keys.")}</p>
-            ) : (
-              reports.map((r) => (
-                <article key={r.id}>
-                  <header>
-                    <b>{lang === "th" ? AGENT_META[r.id].titleTh : AGENT_META[r.id].titleEn}</b>
-                    <small>{r.provider} · {r.tokensIn + r.tokensOut} tok{r.cached ? " · cache" : ""}</small>
-                  </header>
-                  <p>{r.summary}</p>
-                </article>
-              ))
-            )}
-          </div>
+          <BotAssistant
+            lang={lang}
+            settings={settings}
+            botName={botName}
+            mapSummary={uploadedMap ? `${uploadedMap.fileName} ${JSON.stringify(uploadedMap.summary)}` : ""}
+            onBotName={(name) => setBotName(cleanBotName(name))}
+            onMapCommand={(nextPrompt) => {
+              setPrompt(nextPrompt);
+              void runWorkflow(nextPrompt);
+            }}
+          />
+          <details className="agent-toggles">
+            <summary>{t(lang, "เซสชัน Token และเปิด/ปิดเอเจนต์", "Session tokens and agent toggles")}</summary>
+            <div className="meter">
+              <span>context {usage.contextPct}%</span>
+              <i style={{ width: `${usage.contextPct}%` }} />
+            </div>
+            <ul className="stats">
+              <li><span>{t(lang, "ใช้ไป", "Used")}</span><b>{usage.tokensIn + usage.tokensOut}</b></li>
+              <li><span>{t(lang, "ประหยัด", "Saved")}</span><b>{savedPercent(usage.tokensIn + usage.tokensOut, usage.tokensSaved)}%</b></li>
+              <li><span>{t(lang, "งบสูงสุด", "Budget")}</span><b>{settings.tokenBudget}</b></li>
+            </ul>
+            <div className="toggle-list">
+              {AGENT_ORDER.map((id) => (
+                <label key={id} title={lang === "th" ? AGENT_META[id].shortTh : AGENT_META[id].shortEn}>
+                  <input
+                    type="checkbox"
+                    checked={settings.enabled[id]}
+                    onChange={(e) =>
+                      updateSettings({ enabled: { ...settings.enabled, [id]: e.target.checked } })
+                    }
+                  />
+                  {lang === "th" ? AGENT_META[id].titleTh : AGENT_META[id].titleEn}
+                </label>
+              ))}
+            </div>
+          </details>
         </section>
 
-        <section className="center">
+        <section className="zone zone-flow">
+          <header className="zone-label">
+            <b>2</b>
+            <div>
+              <strong>{t(lang, "แผนผังทีม AI", "AI team map")}</strong>
+              <small>{t(lang, "ดูว่าแต่ละโหนดกำลังทำอะไร", "See what each node is doing")}</small>
+            </div>
+          </header>
           <div className={`activity-banner ${running ? "busy" : artifacts ? "done" : ""}`}>
             <div>
               <small>{t(lang, "กำลังทำงานอยู่ตอนนี้", "Running right now")}</small>
@@ -780,7 +749,7 @@ export default function StudioApp() {
             </div>
             <div className="activity-now">
               {activeAgents.length === 0 ? (
-                <span>{artifacts ? t(lang, "ทีม AI ทำงานครบแล้ว พร้อมส่งเข้า Roblox Studio", "The AI team finished. Ready to push into Roblox Studio.") : t(lang, "พิมพ์ไอเดีย แล้วกดรันทีม AI", "Type an idea, then run the AI team.")}</span>
+                <span>{artifacts ? t(lang, "ทีม AI ทำงานครบแล้ว ไปดาวน์โหลดไฟล์ทางขวาได้เลย", "The AI team finished. Download the file on the right.") : t(lang, "พิมพ์ไอเดีย หรือเรียก Bot แล้วให้ทีม AI เริ่มงาน", "Type an idea or call the Bot, then let the AI team start.")}</span>
               ) : (
                 activeAgents.map((id) => (
                   <span key={id} className="now-line"><i />{lang === "th" ? AGENT_META[id].titleTh : AGENT_META[id].titleEn} — {lang === "th" ? AGENT_META[id].doingTh : AGENT_META[id].doingEn}</span>
@@ -793,15 +762,12 @@ export default function StudioApp() {
               <span className="chip">{studioChip}</span>
             </div>
           </div>
-          <div className="panel-head">
-            <h2>{t(lang, "ทีม AI ทำอะไรอยู่", "What the AI team is doing")}</h2>
-            <div className="legend">
-              <span className="lg running">{t(lang, "กำลังทำ", "Running")}</span>
-              <span className="lg done">{t(lang, "เสร็จแล้ว", "Done")}</span>
-              <span className="lg idle">{t(lang, "ยังไม่ได้ทำ", "Idle")}</span>
-              <span className="lg error">{t(lang, "มีปัญหา", "Issue")}</span>
-              <span className="lg waiting">{t(lang, "รอคุณ", "Waiting")}</span>
-            </div>
+          <div className="legend">
+            <span className="lg running">{t(lang, "กำลังทำ", "Running")}</span>
+            <span className="lg done">{t(lang, "เสร็จแล้ว", "Done")}</span>
+            <span className="lg idle">{t(lang, "ยังไม่ได้ทำ", "Idle")}</span>
+            <span className="lg error">{t(lang, "มีปัญหา", "Issue")}</span>
+            <span className="lg waiting">{t(lang, "รอคุณ", "Waiting")}</span>
           </div>
           <FlowBoard
             lang={lang}
@@ -818,6 +784,51 @@ export default function StudioApp() {
               </article>
             ))}
           </div>
+          <details className="zone-details">
+            <summary>{t(lang, "รายงานเอเจนต์และตรวจโหนด", "Agent reports and node inspector")}</summary>
+            {selected && selectedMeta && selectedCfg ? (
+              <div className="inspect">
+                <strong>{lang === "th" ? selectedMeta.titleTh : selectedMeta.titleEn}</strong>
+                <p>{lang === "th" ? selectedMeta.roleTh : selectedMeta.roleEn}</p>
+                <p className="muted">{selectedCfg.provider} · {selectedCfg.model}</p>
+              </div>
+            ) : null}
+            <div className="reports">
+              {reports.length === 0 ? (
+                <p className="muted">{t(lang, "ยังไม่มีรายงาน โหมดจำลองพร้อมรันโดยไม่ต้องใส่คีย์", "No reports yet. Demo mode runs without keys.")}</p>
+              ) : (
+                reports.map((r) => (
+                  <article key={r.id}>
+                    <header>
+                      <b>{lang === "th" ? AGENT_META[r.id].titleTh : AGENT_META[r.id].titleEn}</b>
+                      <small>{r.provider} · {r.tokensIn + r.tokensOut} tok{r.cached ? " · cache" : ""}</small>
+                    </header>
+                    <p>{r.summary}</p>
+                  </article>
+                ))
+              )}
+            </div>
+          </details>
+        </section>
+
+        <section className="zone zone-preview">
+          <header className="zone-label">
+            <b>3</b>
+            <div>
+              <strong>{t(lang, "พรีวิว 3 มิติ & ส่งออกไฟล์แมพ", "3D preview & map export")}</strong>
+              <small>{t(lang, "ดูผลงาน แล้วดาวน์โหลดไฟล์ไปเปิดใน Studio", "Preview the result, then download the file for Studio")}</small>
+            </div>
+          </header>
+          {artifacts ? (
+            <button className="download-map" type="button" onClick={downloadUpdatedMap}>
+              <Download size={16} />
+              {mergedFile
+                ? t(lang, "ดาวน์โหลดไฟล์แมพที่อัปเดตแล้ว (.rbxlx / .rbxmx)", "Download updated map (.rbxlx / .rbxmx)")
+                : t(lang, "ดาวน์โหลดไฟล์แมพใหม่ (.rbxmx)", "Download new map (.rbxmx)")}
+            </button>
+          ) : (
+            <p className="muted">{t(lang, "เมื่อทีม AI ทำงานเสร็จ ปุ่มดาวน์โหลดจะโผล่ที่นี่", "The download button appears here after the AI team finishes.")}</p>
+          )}
           <div className="output-tabs">
             {([
               ["preview", t(lang, "พรีวิวแมพ 3D", "3D map preview")],
@@ -889,84 +900,67 @@ export default function StudioApp() {
             {tab === "export" ? (
               artifacts ? (
                 <div className="export-view">
-                  <p>
-                    {mergedFile
-                      ? t(lang, "ไฟล์ที่อัปเดตแล้วยังมีของเดิมครบ และเพิ่มงาน AI เข้าไปแล้ว เปิดไฟล์นี้ใน Roblox Studio ได้ทันที", "The updated file keeps the original map and adds the AI work. Open it in Roblox Studio.")
-                      : t(lang, "ยังไม่ได้ใส่ไฟล์แมพ จึงดาวน์โหลดแมพใหม่เป็น .rbxmx ได้", "No map file was uploaded, so you can download the new map as .rbxmx.")}
-                  </p>
-                  <button className="download-map" type="button" onClick={downloadUpdatedMap}>
-                    <Download size={16} />
-                    {mergedFile
-                      ? t(lang, "ดาวน์โหลดไฟล์แมพที่อัปเดตแล้ว (.rbxlx / .rbxmx)", "Download updated map (.rbxlx / .rbxmx)")
-                      : t(lang, "ดาวน์โหลดไฟล์แมพใหม่ (.rbxmx)", "Download new map (.rbxmx)")}
-                  </button>
-                  <div className="run-row">
-                    <button
-                      type="button"
-                      onClick={pushToStudio}
-                      disabled={pushing}
-                      title={t(lang, "ทางเลือกขั้นสูง ส่งผ่าน Live Bridge", "Advanced: send through Live Bridge")}
-                    >
-                      {pushing ? t(lang, "กำลังส่ง...", "Pushing...") : t(lang, "ส่งผ่าน Live Bridge (ขั้นสูง)", "Send via Live Bridge (advanced)")}
+                  <div className="output-tabs">
+                    <button type="button" className={exportPane === "files" ? "active" : ""} onClick={() => setExportPane("files")}>
+                      {t(lang, "ไฟล์แมพ", "Map files")}
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => download(`${artifacts.map.name}.rbxmx`, artifacts.rbxmx, "application/xml")}
-                      title={t(lang, "ดาวน์โหลดไฟล์แมพ แล้วลากเข้า Roblox Studio เอง", "Download the map file and drag it into Roblox Studio yourself")}
-                    >
-                      <Download size={15} />
-                      {t(lang, "ดาวน์โหลด .rbxmx", "Download .rbxmx")}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => download(`${artifacts.map.name}-commandbar.lua`, artifacts.commandBar, "text/plain")}
-                      title={t(lang, "ดาวน์โหลดสคริปต์สำหรับวางใน Command Bar ของ Studio", "Download a script to paste into the Studio Command Bar")}
-                    >
-                      {t(lang, "ดาวน์โหลด Command Bar", "Download Command Bar")}
-                    </button>
-                    <button type="button" onClick={() => navigator.clipboard.writeText(artifacts.commandBar)}>
-                      {t(lang, "คัดลอก Command Bar", "Copy Command Bar")}
+                    <button type="button" className={exportPane === "bridge" ? "active" : ""} onClick={() => setExportPane("bridge")}>
+                      {t(lang, "Live Bridge ขั้นสูง", "Advanced Live Bridge")}
                     </button>
                   </div>
-                  {syncNote ? <p className="sync-note">{syncNote}</p> : null}
-                  <pre>{artifacts.commandBar.slice(0, 1800)}...</pre>
+                  {exportPane === "files" ? (
+                    <>
+                      <p>
+                        {mergedFile
+                          ? t(lang, "ไฟล์ที่อัปเดตแล้วยังมีของเดิมครบ และเพิ่มงาน AI เข้าไปแล้ว เปิดไฟล์นี้ใน Roblox Studio ได้ทันที", "The updated file keeps the original map and adds the AI work. Open it in Roblox Studio.")
+                          : t(lang, "ยังไม่ได้ใส่ไฟล์แมพ จึงดาวน์โหลดแมพใหม่เป็น .rbxmx ได้", "No map file was uploaded, so you can download the new map as .rbxmx.")}
+                      </p>
+                      <button className="download-map" type="button" onClick={downloadUpdatedMap}>
+                        <Download size={16} />
+                        {mergedFile
+                          ? t(lang, "ดาวน์โหลดไฟล์แมพที่อัปเดตแล้ว (.rbxlx / .rbxmx)", "Download updated map (.rbxlx / .rbxmx)")
+                          : t(lang, "ดาวน์โหลดไฟล์แมพใหม่ (.rbxmx)", "Download new map (.rbxmx)")}
+                      </button>
+                      <div className="run-row">
+                        <button
+                          type="button"
+                          onClick={() => download(`${artifacts.map.name}.rbxmx`, artifacts.rbxmx, "application/xml")}
+                        >
+                          <Download size={15} />
+                          {t(lang, "ดาวน์โหลด .rbxmx", "Download .rbxmx")}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => download(`${artifacts.map.name}-commandbar.lua`, artifacts.commandBar, "text/plain")}
+                        >
+                          {t(lang, "ดาวน์โหลด Command Bar", "Download Command Bar")}
+                        </button>
+                        <button type="button" onClick={() => navigator.clipboard.writeText(artifacts.commandBar)}>
+                          {t(lang, "คัดลอก Command Bar", "Copy Command Bar")}
+                        </button>
+                      </div>
+                      <pre>{artifacts.commandBar.slice(0, 1800)}...</pre>
+                    </>
+                  ) : (
+                    <div className="bridge-pane">
+                      <p>{t(lang, "ทางเลือกขั้นสูง ใช้เมื่ออยากส่งงานเข้า Studio ผ่านปลั๊กอินและสะพานบนเครื่อง", "Advanced option for sending work into Studio through the local plugin and bridge.")}</p>
+                      <button type="button" onClick={() => setConnectOpen(true)}>
+                        {t(lang, "เชื่อมแบบ Live Bridge (ขั้นสูง)", "Live Bridge (advanced)")}
+                      </button>
+                      <button type="button" onClick={pushToStudio} disabled={pushing}>
+                        {pushing ? t(lang, "กำลังส่ง...", "Pushing...") : t(lang, "ส่งผ่าน Live Bridge (ขั้นสูง)", "Send via Live Bridge (advanced)")}
+                      </button>
+                      {syncNote ? <p className="sync-note">{syncNote}</p> : null}
+                    </div>
+                  )}
                 </div>
               ) : (
                 <p className="muted pad">{t(lang, "รันเวิร์กโฟลว์ก่อนส่งออก", "Run the workflow before exporting")}</p>
               )
             ) : null}
           </div>
-        </section>
-
-        <aside className="rail right">
-          <section>
-            <h3>{t(lang, "กำลังทำงาน", "Active agents")}</h3>
-            {AGENT_ORDER.filter((id) => statuses[id] === "running" || statuses[id] === "waiting").length === 0 ? (
-              <p className="muted">{t(lang, "ยังไม่มีเอเจนต์ที่กำลังทำ", "No agent is running")}</p>
-            ) : (
-              AGENT_ORDER.filter((id) => statuses[id] === "running" || statuses[id] === "waiting").map((id) => (
-                <p key={id} className="chip live">{lang === "th" ? AGENT_META[id].titleTh : AGENT_META[id].titleEn}</p>
-              ))
-            )}
-          </section>
-          <section>
-            <h3>{t(lang, "ตรวจโหนด", "Node inspector")}</h3>
-            {selected && selectedMeta && selectedCfg ? (
-              <div className="inspect">
-                <strong>{lang === "th" ? selectedMeta.titleTh : selectedMeta.titleEn}</strong>
-                <p>{lang === "th" ? selectedMeta.roleTh : selectedMeta.roleEn}</p>
-                <p className="muted">{selectedCfg.provider} · {selectedCfg.model}</p>
-                <p className="muted">{t(lang, "งบ Token", "Token budget")}: {selectedMeta.budget[settings.tokenMode]}</p>
-                <details>
-                  <summary>System prompt</summary>
-                  <pre>{SYSTEM_PROMPTS[selected]}</pre>
-                </details>
-                {selectedOut ? <pre>{compactJson(selectedOut.json)}</pre> : <p className="muted">{t(lang, "ยังไม่มีผลลัพธ์", "No output yet")}</p>}
-              </div>
-            ) : null}
-          </section>
-          <section>
-            <h3>{t(lang, "คำถาม / ผลงาน", "Questions & artifacts")}</h3>
+          <details className="zone-details">
+            <summary>{t(lang, "ผลงาน ข้อผิดพลาด และไทม์ไลน์", "Artifacts, errors, and timeline")}</summary>
             {artifacts ? (
               <ul className="stats">
                 <li><span>{t(lang, "พาร์ต", "Parts")}</span><b>{artifacts.qa.partCount}</b></li>
@@ -976,9 +970,6 @@ export default function StudioApp() {
             ) : (
               <p className="muted">{t(lang, "ผลงานจะโผล่หลังรัน", "Artifacts appear after a run")}</p>
             )}
-          </section>
-          <section>
-            <h3>{t(lang, "ข้อผิดพลาด", "Errors")}</h3>
             {errors.length === 0 && (!artifacts || artifacts.qa.ok) ? (
               <p className="muted">{t(lang, "ไม่มีข้อผิดพลาด", "No errors")}</p>
             ) : (
@@ -987,17 +978,16 @@ export default function StudioApp() {
                 {artifacts?.qa.issues.map((e) => <li key={e}>{e}</li>)}
               </ul>
             )}
-          </section>
-          <section className="timeline">
-            <h3>{t(lang, "ไทม์ไลน์สด", "Live timeline")}</h3>
-            {timeline.map((ev) => (
-              <article key={ev.id}>
-                <small>{new Date(ev.at).toLocaleTimeString()}</small>
-                <p>{ev.text}</p>
-              </article>
-            ))}
-          </section>
-        </aside>
+            <div className="timeline">
+              {timeline.map((ev) => (
+                <article key={ev.id}>
+                  <small>{new Date(ev.at).toLocaleTimeString()}</small>
+                  <p>{ev.text}</p>
+                </article>
+              ))}
+            </div>
+          </details>
+        </section>
       </div>
 
       {settingsOpen ? (
@@ -1031,6 +1021,7 @@ export default function StudioApp() {
             </header>
             <ul className="help-list">
               <li><b>{t(lang, "ใส่ไฟล์แมพ", "Upload map")}</b> {t(lang, "ลากไฟล์ .rbxlx หรือ .rbxmx มาวาง เว็บจะอ่านแมพเดิมในเครื่องนี้", "Drop a .rbxlx or .rbxmx file. The site reads the existing map in this browser.")}</li>
+              <li><b>{t(lang, "คุยกับ Bot", "Talk with the Bot")}</b> {t(lang, "ตั้งชื่อ Bot แล้วพิมพ์หรือพูดคำสั่ง เลือกไมโครโฟนและดูแถบเสียงได้", "Name the Bot, then type or speak. Choose a microphone and watch the level meter.")}</li>
               <li><b>{t(lang, "ช่องไอเดีย", "Idea box")}</b> {t(lang, "พิมพ์ว่าอยากได้แมพแบบไหน เช่น Obby หรือเมืองนีออน", "Type the kind of map you want, such as an Obby or a neon city.")}</li>
               <li><b>{t(lang, "รันทีม AI", "Run AI team")}</b> {t(lang, "ให้เอเจนต์ต่อยอดแมพเดิมด้วยโมเดล แสง และโค้ด", "Lets the agents extend the uploaded map with models, lighting, and code.")}</li>
               <li><b>{t(lang, "ดาวน์โหลดไฟล์แมพที่อัปเดตแล้ว", "Download updated map")}</b> {t(lang, "กดปุ่มเขียว แล้วเปิดไฟล์ใน Roblox Studio ได้ทันที", "Click the green button, then open the file in Roblox Studio.")}</li>
@@ -1046,7 +1037,7 @@ export default function StudioApp() {
 
       <footer className="bottombar">
         <span><Boxes size={14} /> {t(lang, "ใส่ไฟล์แมพ แล้วโหลดไฟล์ที่อัปเดตไปเปิดใน Studio", "Upload a map, then download the updated file for Studio")}</span>
-        <span><Sparkles size={14} /> {t(lang, "ส่งต่อกันด้วย JSON สั้นเพื่อประหยัด Token", "Agents hand off compact JSON to save tokens")}</span>
+        <span><Sparkles size={14} /> {t(lang, `เรียกชื่อ ${botName} แล้วสั่งสร้างแมพได้`, `Say ${botName}, then ask for a map`)}</span>
       </footer>
     </div>
   );

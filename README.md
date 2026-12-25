@@ -9,6 +9,7 @@ A dark, Thai-first multi-agent dashboard that reads an uploaded Roblox map, exte
 - Enterprise-style agent org chart: Studio Director, Game Designer, Map Architect, 3D Model Artist, VFX & Lighting, Luau Scripter, QA, Studio Packager
 - Quality gates G0 / G1 / G2 and live node states
 - Prompt console with Thai quick-start templates
+- Named Bot assistant with text chat, wake-word, push-to-talk, microphone selector, and a live mic meter
 - Token-saving modes: Eco / Balanced / Quality, compact JSON handoffs, cache, budget cap, per-agent toggles
 - Providers: OpenAI/Codex, Gemini, Groq, OpenRouter, Hugging Face, Ollama/custom, plus optional Meshy/Tripo
 - Demo mode runs the full pipeline with real Luau, a 3D preview, and a real `.rbxmx` file when no API key is set
