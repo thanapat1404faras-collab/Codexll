@@ -3,23 +3,50 @@ import test from "node:test";
 
 process.env.PGLITE_MEMORY = "1";
 import { GET, POST, DELETE } from "../src/app/api/auth/owner/route.ts";
+import { POST as pair } from "../src/app/api/pc-link/pair/route.ts";
 import { sql } from "../src/lib/db.ts";
 import { OWNER_PASSWORD, loginOwnerCookie, resetOwnerAndPcLink, sameOriginHeaders } from "./ownerSession.ts";
 
-test("owner auth configures a hashed passcode and issues a signed cookie", async () => {
+test("owner auth never lets a visitor claim the passcode", async () => {
   await resetOwnerAndPcLink();
+  const previous = process.env.OWNER_PASSCODE;
+  delete process.env.OWNER_PASSCODE;
 
   const before = await GET(new Request("https://studio-flow.apps.grok.bot/api/auth/owner"));
   assert.deepEqual(await before.json(), { configured: false, authenticated: false });
 
-  const short = await POST(
+  const claim = await POST(
     new Request("https://studio-flow.apps.grok.bot/api/auth/owner", {
       method: "POST",
       headers: sameOriginHeaders(),
-      body: JSON.stringify({ password: "short" }),
+      body: JSON.stringify({ password: OWNER_PASSWORD }),
     }),
   );
-  assert.equal(short.status, 400);
+  assert.equal(claim.status, 503);
+  assert.equal(((await claim.json()) as { error?: string }).error, "owner_passcode_not_configured");
+  assert.equal(claim.headers.get("set-cookie"), null);
+
+  const lockedPair = await pair(
+    new Request("https://studio-flow.apps.grok.bot/api/pc-link/pair", {
+      method: "POST",
+      headers: sameOriginHeaders(),
+      body: JSON.stringify({ issueToken: true }),
+    }),
+  );
+  assert.equal(lockedPair.status, 503);
+
+  const rows = await sql<{ n: string | number }>("select count(*) as n from owner_credentials");
+  assert.equal(Number(rows[0]?.n || 0), 0);
+
+  process.env.OWNER_PASSCODE = previous || OWNER_PASSWORD;
+});
+
+test("owner auth checks OWNER_PASSCODE and issues a signed cookie", async () => {
+  await resetOwnerAndPcLink();
+  process.env.OWNER_PASSCODE = OWNER_PASSWORD;
+
+  const before = await GET(new Request("https://studio-flow.apps.grok.bot/api/auth/owner"));
+  assert.deepEqual(await before.json(), { configured: true, authenticated: false });
 
   const cross = await POST(
     new Request("https://studio-flow.apps.grok.bot/api/auth/owner", {
@@ -39,9 +66,8 @@ test("owner auth configures a hashed passcode and issues a signed cookie", async
   assert.match(setCookie, /Path=\//i);
   assert.match(setCookie, /Secure/i);
 
-  const rows = await sql<{ password_hash: string }>("select password_hash from owner_credentials where id = 1");
-  assert.match(rows[0]?.password_hash || "", /^[a-f0-9]{32}:[a-f0-9]{128}$/);
-  assert.equal((rows[0]?.password_hash || "").includes(OWNER_PASSWORD), false);
+  const rows = await sql<{ n: string | number }>("select count(*) as n from owner_credentials");
+  assert.equal(Number(rows[0]?.n || 0), 0);
 
   const authed = await GET(
     new Request("https://studio-flow.apps.grok.bot/api/auth/owner", {

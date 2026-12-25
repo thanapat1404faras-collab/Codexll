@@ -1,12 +1,13 @@
 import { readJsonLimited } from "@/lib/netGuard";
 import {
   clearOwnerCookie,
-  configureOrLogin,
   mintOwnerSession,
+  ownerPasscodeConfigured,
   ownerCookie,
   ownerRateLimit,
   readOwnerStatus,
   sameOriginMutation,
+  verifyOwnerPasscode,
 } from "@/lib/ownerAuth";
 import { privateJson } from "@/lib/requireViewer";
 
@@ -18,6 +19,7 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   if (!sameOriginMutation(req)) return privateJson({ error: "forbidden" }, 403);
+  if (!ownerPasscodeConfigured()) return privateJson({ error: "owner_passcode_not_configured" }, 503);
   const limited = ownerRateLimit(req);
   if (limited) return limited;
   let body: { password?: string };
@@ -28,7 +30,7 @@ export async function POST(req: Request) {
     return privateJson({ error: tooLarge ? "payload_too_large" : "invalid_json" }, tooLarge ? 413 : 400);
   }
   try {
-    await configureOrLogin(String(body.password || ""));
+    verifyOwnerPasscode(String(body.password || ""));
     const session = await mintOwnerSession();
     return Response.json(
       { configured: true, authenticated: true },
@@ -42,7 +44,7 @@ export async function POST(req: Request) {
     );
   } catch (err) {
     const code = err instanceof Error ? err.message : "owner_auth_failed";
-    const status = code === "invalid_password" ? 401 : 400;
+    const status = code === "owner_passcode_not_configured" ? 503 : code === "invalid_password" ? 401 : 400;
     return privateJson({ error: code }, status);
   }
 }

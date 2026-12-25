@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { allowRequest, readJsonLimited } from "@/lib/netGuard";
+import { allowClientRequest, readJsonLimited } from "@/lib/netGuard";
 import { privateJson, requireViewer } from "@/lib/requireViewer";
 
 export const runtime = "nodejs";
@@ -8,7 +8,7 @@ export async function POST(req: NextRequest) {
   const denied = await requireViewer(req);
   if (denied) return denied;
 
-  if (!allowRequest("threed", 8)) return privateJson({ error: "rate_limited" }, 429);
+  if (!allowClientRequest(req, "threed", 8)) return privateJson({ error: "rate_limited" }, 429);
 
   let body: { vendor?: string; apiKey?: string; prompt?: string };
   try {

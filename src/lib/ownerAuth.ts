@@ -1,13 +1,12 @@
-import { createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { sql } from "./db";
 import { allowClientRequest } from "./netGuard";
 import { privateJson } from "./requireViewer";
 
 export const OWNER_COOKIE = "aetherforge_owner";
 const SESSION_MS = 1000 * 60 * 60 * 24 * 30;
-const SCRYPT_KEYLEN = 64;
+const MIN_PASSCODE_LENGTH = 8;
 
-type OwnerRow = { id: number; password_hash: string };
 type SecretRow = { secret: string };
 
 export type OwnerStatus = {
@@ -63,24 +62,22 @@ export function readCookie(req: Request, name: string) {
   return "";
 }
 
-function hashPassword(password: string, salt = randomBytes(16)) {
-  const hash = scryptSync(password, salt, SCRYPT_KEYLEN);
-  return `${salt.toString("hex")}:${hash.toString("hex")}`;
+export function ownerPasscodeConfigured() {
+  return ownerPasscodeValue().length >= MIN_PASSCODE_LENGTH;
 }
 
-function verifyPassword(password: string, stored: string) {
-  const [saltHex, hashHex] = stored.split(":");
-  if (!saltHex || !hashHex) return false;
-  const salt = Buffer.from(saltHex, "hex");
-  const expected = Buffer.from(hashHex, "hex");
-  if (salt.length !== 16 || expected.length !== SCRYPT_KEYLEN) return false;
-  const actual = scryptSync(password, salt, SCRYPT_KEYLEN);
-  return actual.length === expected.length && timingSafeEqual(actual, expected);
+function ownerPasscodeValue() {
+  return String(process.env.OWNER_PASSCODE || "").trim();
 }
 
-async function ownerRow() {
-  const rows = await sql<OwnerRow>("select id, password_hash from owner_credentials where id = 1");
-  return rows[0] || null;
+function sha256(value: string) {
+  return createHash("sha256").update(value).digest();
+}
+
+function passcodesMatch(submitted: string, expected: string) {
+  const left = sha256(submitted);
+  const right = sha256(expected);
+  return left.length === right.length && timingSafeEqual(left, right);
 }
 
 async function signingSecret() {
@@ -127,38 +124,28 @@ export async function ownerSessionValid(token: string) {
 }
 
 export async function readOwnerStatus(req: Request): Promise<OwnerStatus> {
-  const configured = Boolean(await ownerRow());
+  const configured = ownerPasscodeConfigured();
   const authenticated = configured && (await ownerSessionValid(readCookie(req, OWNER_COOKIE)));
   return { configured, authenticated };
 }
 
 export async function requireOwner(req: Request) {
+  if (!ownerPasscodeConfigured()) {
+    return privateJson({ error: "owner_passcode_not_configured", configured: false, authenticated: false }, 503);
+  }
   const status = await readOwnerStatus(req);
   if (status.authenticated) return null;
-  return privateJson({ error: "unauthorized", configured: status.configured, authenticated: false }, 401);
+  return privateJson({ error: "unauthorized", configured: true, authenticated: false }, 401);
 }
 
-export async function configureOrLogin(password: string) {
+export function verifyOwnerPasscode(password: string) {
+  if (!ownerPasscodeConfigured()) throw new Error("owner_passcode_not_configured");
   const clean = String(password || "");
-  if (clean.length < 8 || clean.length > 128) throw new Error("invalid_password_length");
-  const existing = await ownerRow();
-  if (!existing) {
-    const passwordHash = hashPassword(clean);
-    await sql(
-      `insert into owner_credentials (id, password_hash) values (1, $1)
-       on conflict (id) do nothing`,
-      [passwordHash],
-    );
-    const created = await ownerRow();
-    if (created && verifyPassword(clean, created.password_hash)) return;
-    if (!created) throw new Error("owner_setup_failed");
-  }
-  const current = await ownerRow();
-  if (!current || !verifyPassword(clean, current.password_hash)) throw new Error("invalid_password");
+  if (!passcodesMatch(clean, ownerPasscodeValue())) throw new Error("invalid_password");
 }
 
 export function ownerRateLimit(req: Request) {
-  if (allowClientRequest(req, "owner-auth", 8)) return null;
+  if (allowClientRequest(req, "owner-auth", 5)) return null;
   return privateJson({ error: "rate_limited" }, 429);
 }
 

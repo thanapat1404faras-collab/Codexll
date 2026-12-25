@@ -5,6 +5,7 @@ import { resetOwnerStore } from "../src/lib/ownerAuth.ts";
 import { resetPcLinkStore } from "../src/lib/pcLink.ts";
 
 export const OWNER_PASSWORD = "owner-pass-ok";
+process.env.OWNER_PASSCODE = OWNER_PASSWORD;
 
 export function sameOriginHeaders(extra: Record<string, string> = {}) {
   return {

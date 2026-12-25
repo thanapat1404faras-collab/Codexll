@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { allowRequest, postPinnedJson, readJsonLimited, resolvePublicHost } from "@/lib/netGuard";
+import { allowClientRequest, postPinnedJson, readJsonLimited, resolvePublicHost } from "@/lib/netGuard";
 import { isQuotaText, parseRetryAfter } from "@/lib/quota";
 import {
   blueprintFromText,
@@ -28,7 +28,7 @@ const IMAGE_DATA = /^data:image\/(png|jpeg|jpg|webp);base64,[a-z0-9+/=\s]+$/i;
 export async function POST(req: NextRequest) {
   const denied = await requireViewer(req);
   if (denied) return denied;
-  if (!allowRequest("analyze-reference", 20)) {
+  if (!allowClientRequest(req, "analyze-reference", 20)) {
     return privateJson({ error: "rate_limited" }, 429);
   }
 

@@ -18,6 +18,7 @@ export function notifyOwnerAuth() {
 export async function fetchOwnerStatus(): Promise<OwnerStatus> {
   const res = await fetch("/api/auth/owner", { cache: "no-store", credentials: "include" });
   const data = await readJson<OwnerStatus & { error?: string }>(res);
+  if (res.status === 503) return { configured: false, authenticated: false };
   if (!res.ok) return { configured: false, authenticated: false };
   return { configured: Boolean(data.configured), authenticated: Boolean(data.authenticated) };
 }

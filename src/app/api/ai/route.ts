@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { allowRequest, postPinnedJson, readJsonLimited, resolvePublicHost } from "@/lib/netGuard";
+import { allowClientRequest, postPinnedJson, readJsonLimited, resolvePublicHost } from "@/lib/netGuard";
 import { isQuotaText, parseRetryAfter } from "@/lib/quota";
 import { privateJson, requireViewer } from "@/lib/requireViewer";
 
@@ -28,7 +28,7 @@ export async function POST(req: NextRequest) {
   const denied = await requireViewer(req);
   if (denied) return denied;
 
-  if (!allowRequest("ai", 40)) {
+  if (!allowClientRequest(req, "ai", 40)) {
     return privateJson({ error: "rate_limited" }, 429);
   }
 

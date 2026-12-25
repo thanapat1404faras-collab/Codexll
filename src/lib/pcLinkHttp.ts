@@ -1,11 +1,10 @@
-import { allowClientRequest, allowRequest, readJsonLimited } from "./netGuard";
+import { allowClientRequest, readJsonLimited } from "./netGuard";
 import { privateJson } from "./requireViewer";
 
 export const PC_LINK_TOKEN_RE = /^[a-f0-9]{64}$/;
 
-export function pcLinkRate(bucket: string, max: number, req?: Request) {
-  const allowed = req ? allowClientRequest(req, bucket, max) : allowRequest(bucket, max);
-  if (allowed) return null;
+export function pcLinkRate(bucket: string, max: number, req: Request) {
+  if (allowClientRequest(req, bucket, max)) return null;
   return privateJson({ error: "rate_limited" }, 429);
 }
 

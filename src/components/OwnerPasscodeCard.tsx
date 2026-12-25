@@ -41,7 +41,7 @@ export default function OwnerPasscodeCard({
 
   if (status?.authenticated) return null;
 
-  const firstTime = Boolean(status && !status.configured);
+  const configured = Boolean(status?.configured);
 
   async function unlock() {
     setBusy(true);
@@ -51,10 +51,11 @@ export default function OwnerPasscodeCard({
       setPassword("");
       setStatus({ configured: true, authenticated: true });
       onUnlocked?.();
-    } catch {
+    } catch (err) {
+      const code = err instanceof Error ? err.message : "";
       setNote(
-        firstTime
-          ? t(lang, "ตั้งรหัสผ่านไม่สำเร็จ ใช้รหัสอย่างน้อย 8 ตัวอักษร", "Could not set the owner passcode. Use at least 8 characters.")
+        code === "owner_passcode_not_configured"
+          ? t(lang, "เจ้าของตั้งค่า OWNER_PASSCODE ใน Grok Build Secrets ก่อน จึงจะปลดล็อกได้", "The owner must set OWNER_PASSCODE in Grok Build Secrets before unlock.")
           : t(lang, "รหัสผ่านเจ้าของไม่ถูกต้อง", "That owner passcode did not match."),
       );
     } finally {
@@ -65,35 +66,39 @@ export default function OwnerPasscodeCard({
   return (
     <section className="owner-passcode-card" aria-label={t(lang, "รหัสผ่านเจ้าของ", "Owner passcode")}>
       <p className="nova-kicker">{t(lang, "OWNER PASSCODE", "OWNER PASSCODE")}</p>
-      <h3>
-        {firstTime
-          ? t(lang, "ตั้งรหัสผ่านเจ้าของ (Owner Passcode)", "Set owner passcode")
-          : t(lang, "กรอกรหัสผ่านเจ้าของเพื่อควบคุมคอม (KAIZEN)", "Enter the owner passcode to control KAIZEN")}
-      </h3>
-      <p>
-        {firstTime
-          ? t(lang, "ใช้รหัสอย่างน้อย 8 ตัวอักษร แล้วปลดล็อก PC Link บนคอมและมือถือ", "Use at least 8 characters, then unlock PC Link on this PC and your phone.")
-          : t(lang, "ลงชื่อเข้าใช้ครั้งเดียว แล้วดูสถานะคอม ดาวน์โหลด NOVA-PC-Link.bat และเปิดปิดแอปได้ทันที", "Sign in once to see PC status, download NOVA-PC-Link.bat, and open or close apps.")}
-      </p>
-      <form
-        className="owner-passcode-form"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void unlock();
-        }}
-      >
-        <input
-          type="password"
-          value={password}
-          onChange={(event) => setPassword(event.target.value)}
-          placeholder={t(lang, "รหัสผ่านเจ้าของ", "Owner passcode")}
-          autoComplete={firstTime ? "new-password" : "current-password"}
-          minLength={8}
-        />
-        <button className="primary-export" type="submit" disabled={busy || password.length < 8 || !status}>
-          {firstTime ? t(lang, "ตั้งรหัสและปลดล็อก", "Set and unlock") : t(lang, "เข้าสู่ระบบ", "Sign in")}
-        </button>
-      </form>
+      <h3>{t(lang, "กรอกรหัสผ่านเจ้าของ (Owner Passcode) เพื่อปลดล็อก", "Enter the owner passcode to unlock")}</h3>
+      {configured ? (
+        <>
+          <p>
+            {t(lang, "ลงชื่อเข้าใช้ครั้งเดียว แล้วดูสถานะคอม ดาวน์โหลด NOVA-PC-Link.bat และเปิดปิดแอปได้ทันที", "Sign in once to see PC status, download NOVA-PC-Link.bat, and open or close apps.")}
+          </p>
+          <form
+            className="owner-passcode-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void unlock();
+            }}
+          >
+            <input
+              type="password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              placeholder={t(lang, "รหัสผ่านเจ้าของ", "Owner passcode")}
+              autoComplete="current-password"
+              minLength={8}
+            />
+            <button className="primary-export" type="submit" disabled={busy || password.length < 8 || !status}>
+              {t(lang, "เข้าสู่ระบบ", "Sign in")}
+            </button>
+          </form>
+        </>
+      ) : (
+        <p>
+          {status
+            ? t(lang, "เจ้าของตั้งค่า OWNER_PASSCODE ใน Grok Build Secrets ก่อน จึงจะปลดล็อกได้", "The owner must set OWNER_PASSCODE in Grok Build Secrets before unlock.")
+            : t(lang, "กำลังตรวจรหัสผ่านเจ้าของ", "Checking the owner passcode")}
+        </p>
+      )}
       {note ? <p className="apps-status" role="status">{note}</p> : null}
     </section>
   );
