@@ -96,6 +96,7 @@ export type AgentOutput = {
   provider: ProviderId;
   model: string;
   cached?: boolean;
+  replacements?: number;
 };
 
 export type ArtifactBundle = {

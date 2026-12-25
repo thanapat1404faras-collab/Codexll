@@ -40,6 +40,9 @@ export function isQuotaError(error: unknown): error is QuotaError {
   return (
     value.includes("quota_exhausted") ||
     value.includes("insufficient_quota") ||
-    value.includes("rate_limit_exceeded")
+    value.includes("rate_limit_exceeded") ||
+    value.includes("rate_limited") ||
+    value.includes("local_429") ||
+    /\b429\b/.test(value)
   );
 }

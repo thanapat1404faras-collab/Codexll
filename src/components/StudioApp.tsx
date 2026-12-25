@@ -28,6 +28,14 @@ import {
 } from "@/lib/pipeline";
 import { cleanBotName, loadBotPrefs, saveBotPrefs, type BotSpeed } from "@/lib/botVoice";
 import { ASTRA_LABEL, isQuotaError } from "@/lib/quota";
+import {
+  autonomousSystemPrompt,
+  expandBrief,
+  replacementNote,
+  runWithWatchdog,
+  stricterSystemPrompt,
+  validateAgentOutput,
+} from "@/lib/watchdog";
 import { loadSettings, readCache, saveSettings, writeCache } from "@/lib/storage";
 import {
   isPickerAbort,
@@ -55,6 +63,7 @@ import type {
   ProviderConfig,
   ProviderId,
   TimelineEvent,
+  Lang,
   TokenMode,
   UsageTotals,
 } from "@/lib/types";
@@ -203,7 +212,10 @@ export default function StudioApp() {
 
   async function runWorkflow(promptOverride?: string, resume = false) {
     const checkpoint = resume ? quotaCheckpointRef.current : null;
-    const jobPrompt = (checkpoint?.prompt ?? promptOverride ?? prompt).trim();
+    const rawBrief = (promptOverride ?? prompt).trim();
+    const jobPrompt = resume
+      ? (checkpoint?.prompt ?? "").trim()
+      : expandBrief(mapName, rawBrief, lang);
     if (!jobPrompt || running) return;
     if (!resume && quotaCheckpointRef.current) return;
     if (promptOverride && !resume) setPrompt(promptOverride);
@@ -293,11 +305,11 @@ export default function StudioApp() {
           compactJson({ agent, prompt: jobPrompt, mode: settings.tokenMode, provider: cfg.provider, model: cfg.model, handoff }),
         );
 
-        let output: AgentOutput;
+        let output: AgentOutput | null = null;
         const cached = settings.cacheEnabled ? readCache(cacheKey) : null;
         if (cached) {
           const json = parseModelJson(cached);
-          output = {
+          const cachedOutput: AgentOutput = {
             summary: summarizeLive(agent, json, lang),
             json,
             tokensIn: 0,
@@ -306,15 +318,41 @@ export default function StudioApp() {
             model: cfg.model,
             cached: true,
           };
-          tokensSaved += AGENT_META[agent].budget[settings.tokenMode];
-        } else if (cfg.provider === "demo") {
+          if (validateAgentOutput(agent, cachedOutput).ok) {
+            output = cachedOutput;
+            tokensSaved += AGENT_META[agent].budget[settings.tokenMode];
+          }
+        }
+        if (!output && cfg.provider === "demo") {
           await sleep(agent === "packager" ? 420 : 700);
           output = demoOutput(agent, jobPrompt, lang, handoff);
-        } else {
+        }
+        if (!output) {
           try {
-            output = await runLive(agent, cfg, jobPrompt, handoff, settings.tokenMode);
+            output = await runWatchedLive({
+              agent,
+              cfg,
+              prompt: jobPrompt,
+              handoff,
+              mode: settings.tokenMode,
+              lang,
+              onReplace: (replacement, reasons) => {
+                pushEvent({
+                  agent,
+                  kind: "info",
+                  text: t(
+                    lang,
+                    `ผลลัพธ์ไม่ผ่านการตรวจสอบ · เปลี่ยนตัวแทนใหม่ #${replacement}`,
+                    `Output failed validation · replaced agent #${replacement}`,
+                  ),
+                });
+                if (reasons.length) {
+                  pushEvent({ agent, kind: "info", text: reasons.slice(0, 3).join(" · ") });
+                }
+              },
+            });
           } catch (err) {
-            if (isQuotaError(err) && settings.pauseOnQuota && AGENT_META[agent].critical) {
+            if (isQuotaError(err) && settings.pauseOnQuota) {
               const retryAfter = "retryAfter" in err && typeof err.retryAfter === "number" ? err.retryAfter : null;
               quotaCheckpointRef.current = {
                 prompt: jobPrompt,
@@ -359,6 +397,17 @@ export default function StudioApp() {
           }
         }
 
+        if (!output) break;
+        const watched = validateAgentOutput(agent, output);
+        if (!watched.ok) {
+          const msg = t(lang, `ผลลัพธ์ของ ${AGENT_META[agent].titleTh} ไม่ผ่านการตรวจสอบ`, `${AGENT_META[agent].titleEn} output failed validation`);
+          setErrors((e) => [...e, msg]);
+          setStatuses((s) => ({ ...s, [agent]: "error" }));
+          pushEvent({ agent, kind: "error", text: `${msg} · ${watched.reasons.join(" · ")}` });
+          quotaHit = true;
+          break;
+        }
+
         if (settings.cacheEnabled && !output.cached) {
           writeCache(cacheKey, compactJson(output.json));
         }
@@ -371,7 +420,7 @@ export default function StudioApp() {
 
         nextOutputs[agent] = output;
         setOutputs({ ...nextOutputs });
-        handoff = { ...output.json, from: agent, existingMap: uploadedMap?.summary ?? null };
+        handoff = { ...output.json, from: agent, mapName: mapName.trim() || null, existingMap: uploadedMap?.summary ?? null };
         setStatuses((s) => ({ ...s, [agent]: "done" }));
         setUsage({
           tokensIn,
@@ -617,9 +666,8 @@ export default function StudioApp() {
   }
 
   function startMapBuild() {
-    const next = prompt.trim();
-    if (!next || quotaPause) return;
-    void runWorkflow(next);
+    if ((!prompt.trim() && !mapName.trim()) || quotaPause) return;
+    void runWorkflow();
   }
 
   function applyStyleChip(label: string) {
@@ -764,7 +812,7 @@ export default function StudioApp() {
                 </button>
               ))}
             </div>
-            <button className="primary-export build-map" type="button" onClick={startMapBuild} disabled={!prompt.trim() || running}>
+            <button className="primary-export build-map" type="button" onClick={startMapBuild} disabled={(!prompt.trim() && !mapName.trim()) || running}>
               {t(lang, "สร้างแมพ", "Build map")}
             </button>
           </div>
@@ -812,6 +860,11 @@ export default function StudioApp() {
               <p>{lang === "th" ? selectedMeta.roleTh : selectedMeta.roleEn}</p>
               {selectedOutput ? (
                 <>
+                  {selectedOutput.replacements ? (
+                    <em className="replace-badge">{replacementNote(selectedOutput.replacements, lang)}</em>
+                  ) : (
+                    <em className="replace-badge">{t(lang, "ผ่านการตรวจสอบ", "Passed validation")}</em>
+                  )}
                   <p>{selectedOutput.summary}</p>
                   <pre>{JSON.stringify(selectedOutput.json, null, 2)}</pre>
                 </>
@@ -1006,29 +1059,75 @@ export default function StudioApp() {
   );
 }
 
+async function runWatchedLive(opts: {
+  agent: AgentId;
+  cfg: ProviderConfig;
+  prompt: string;
+  handoff: Record<string, unknown>;
+  mode: TokenMode;
+  lang: Lang;
+  onReplace: (replacement: number, reasons: string[]) => void;
+}): Promise<AgentOutput> {
+  let lastReasons: string[] = [];
+  return runWithWatchdog({
+    agent: opts.agent,
+    lang: opts.lang,
+    onReplace: (replacement, reasons) => {
+      lastReasons = reasons;
+      opts.onReplace(replacement, reasons);
+    },
+    execute: async (attempt) => {
+      const base = autonomousSystemPrompt(opts.agent, SYSTEM_PROMPTS[opts.agent]);
+      const system = attempt === 0 ? base : stricterSystemPrompt(opts.agent, base, lastReasons);
+      return withTimeout(
+        runLive(opts.agent, opts.cfg, opts.prompt, opts.handoff, opts.mode, system, opts.lang),
+        50000,
+      );
+    },
+  });
+}
+
 async function runLive(
   agent: AgentId,
   cfg: ProviderConfig,
   prompt: string,
   handoff: Record<string, unknown>,
   mode: TokenMode,
+  system: string,
+  lang: Lang,
 ): Promise<AgentOutput> {
   const user = agentUserPayload(agent, prompt, handoff, mode);
   const result = await callModel({
     config: cfg,
-    system: SYSTEM_PROMPTS[agent],
+    system,
     user,
     maxTokens: AGENT_META[agent].budget[mode],
   });
   const json = parseModelJson(result.text);
   return {
-    summary: summarizeLive(agent, json, "th"),
+    summary: summarizeLive(agent, json, lang),
     json,
     tokensIn: result.tokensIn || estimateTokens(user),
     tokensOut: result.tokensOut || estimateTokens(result.text),
     provider: cfg.provider,
     model: cfg.model,
   };
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number) {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("role_timeout")), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
 }
 
 function SettingsModal({

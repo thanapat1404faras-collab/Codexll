@@ -1,4 +1,5 @@
 import { QuotaError } from "./quota";
+
 import type { ProviderConfig } from "./types";
 
 export async function callModel(opts: {
@@ -32,8 +33,8 @@ export async function callModel(opts: {
     retryAfter?: number | null;
     usage?: { prompt?: number; completion?: number };
   };
-  if (data.error === "quota_exhausted" || (res.status === 429 && data.error !== "rate_limited")) {
-    throw new QuotaError(data.detail || "quota_exhausted", data.retryAfter ?? null);
+  if (data.error === "quota_exhausted" || data.error === "rate_limited" || res.status === 429) {
+    throw new QuotaError(data.detail || data.error || "quota_exhausted", data.retryAfter ?? null);
   }
   if (!res.ok || !data.text) {
     throw new Error(data.detail || data.error || "ai_failed");
@@ -92,6 +93,7 @@ async function callLocal(opts: {
       ],
     }),
   });
+  if (res.status === 429) throw new QuotaError("local_429", null);
   if (!res.ok) throw new Error(`local_${res.status}`);
   const data = (await res.json()) as {
     choices?: { message?: { content?: string } }[];

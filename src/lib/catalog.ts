@@ -67,7 +67,7 @@ export const AGENT_META: Record<
     shortEn: "Concept and rules",
     doingTh: "กำลังวางคอนเซปต์และกติกาเกม...",
     doingEn: "Setting the concept and game rules...",
-    budget: { eco: 360, balanced: 620, quality: 960 },
+    budget: { eco: 440, balanced: 700, quality: 1040 },
   },
   planner: {
     dept: "design",
@@ -81,7 +81,7 @@ export const AGENT_META: Record<
     shortEn: "Zones and routes",
     doingTh: "กำลังวางผังและโครงสร้าง...",
     doingEn: "Planning zones and structure...",
-    budget: { eco: 320, balanced: 560, quality: 880 },
+    budget: { eco: 400, balanced: 640, quality: 960 },
   },
   artist: {
     dept: "art",
@@ -95,7 +95,7 @@ export const AGENT_META: Record<
     shortEn: "Scenery and color",
     doingTh: "กำลังออกแบบฉากและโมเดล 3D...",
     doingEn: "Designing scenery and 3D models...",
-    budget: { eco: 340, balanced: 600, quality: 920 },
+    budget: { eco: 420, balanced: 680, quality: 1000 },
   },
   vfx: {
     dept: "art",
@@ -109,7 +109,7 @@ export const AGENT_META: Record<
     shortEn: "Light and atmosphere",
     doingTh: "กำลังออกแบบเอฟเฟกต์และแสง...",
     doingEn: "Designing effects and lighting...",
-    budget: { eco: 300, balanced: 520, quality: 820 },
+    budget: { eco: 380, balanced: 600, quality: 900 },
   },
   builder: {
     dept: "code",
@@ -123,7 +123,7 @@ export const AGENT_META: Record<
     shortEn: "Places map parts",
     doingTh: "กำลังสร้างโครงสร้างในแมพ...",
     doingEn: "Building the map structure...",
-    budget: { eco: 280, balanced: 480, quality: 760 },
+    budget: { eco: 360, balanced: 560, quality: 840 },
   },
   animator: {
     dept: "code",
@@ -137,7 +137,7 @@ export const AGENT_META: Record<
     shortEn: "Poses and motion",
     doingTh: "กำลังสร้างแอนิเมชั่นและท่าทาง...",
     doingEn: "Building animations and poses...",
-    budget: { eco: 320, balanced: 560, quality: 880 },
+    budget: { eco: 400, balanced: 640, quality: 960 },
   },
   scripter: {
     dept: "code",
@@ -151,7 +151,7 @@ export const AGENT_META: Record<
     shortEn: "Gameplay and events",
     doingTh: "กำลังเขียนสคริปต์ระบบเกม...",
     doingEn: "Writing gameplay scripts...",
-    budget: { eco: 520, balanced: 980, quality: 1500 },
+    budget: { eco: 600, balanced: 1060, quality: 1580 },
   },
   hunter: {
     dept: "verify",
@@ -165,7 +165,7 @@ export const AGENT_META: Record<
     shortEn: "Finds bugs and checks speed",
     doingTh: "กำลังเทสหาบัค...",
     doingEn: "Hunting for bugs...",
-    budget: { eco: 180, balanced: 320, quality: 520 },
+    budget: { eco: 260, balanced: 400, quality: 600 },
   },
   playtester: {
     dept: "verify",
@@ -179,7 +179,7 @@ export const AGENT_META: Record<
     shortEn: "Fun and friction",
     doingTh: "กำลังทดสอบการเล่น...",
     doingEn: "Playtesting the map...",
-    budget: { eco: 220, balanced: 380, quality: 600 },
+    budget: { eco: 300, balanced: 460, quality: 680 },
   },
   packager: {
     dept: "verify",
@@ -193,7 +193,7 @@ export const AGENT_META: Record<
     shortEn: "Fixes bugs and packs the file",
     doingTh: "กำลังแก้บัคและแพ็กไฟล์...",
     doingEn: "Fixing bugs and packing the file...",
-    budget: { eco: 160, balanced: 240, quality: 360 },
+    budget: { eco: 240, balanced: 320, quality: 440 },
   },
 };
 
@@ -295,24 +295,24 @@ export const TEMPLATES: { id: string; th: string; en: string }[] = [
 
 export const SYSTEM_PROMPTS: Record<AgentId, string> = {
   director:
-    "You are Grok, Director and Game Designer for a Roblox map. If handoff.existingMap is present, extend that map. Return ONLY compact JSON: {title, theme, goal, rules:string[], loop, winCondition}. No markdown.",
+    "You are Grok, Director and Game Designer for a Roblox map. If handoff.mapName is present, use it as title. If handoff.existingMap is present, extend that map. Expand a short brief yourself. Return ONLY compact JSON: {title, theme, goal, rules:string[], loop, winCondition, summary}. summary must be Thai and say what you decided, what you produced, and that validation passed. No markdown.",
   planner:
-    "You are Grok, Level and Structure Planner. Return ONLY JSON: {zones:[{id,name,purpose}], spawn:[x,y,z], routes:string[], scale}. Keep the plan compact.",
+    "You are Grok, Level and Structure Planner. Return ONLY JSON: {zones:[{id,name,purpose}], spawn:[x,y,z], routes:string[], scale, summary}. summary must be Thai.",
   artist:
-    "You are Grok, 3D Art and Environment designer. Return ONLY JSON: {style, palette:string[], props:[{name,notes}], mood}.",
-  vfx: "You are Grok, VFX and Lighting designer. Return ONLY JSON: {mood, effects:string[], lightingNotes}.",
+    "You are Grok, 3D Art and Environment designer. Return ONLY JSON: {style, palette:string[], props:[{name,notes}], mood, summary}. summary must be Thai.",
+  vfx: "You are Grok, VFX and Lighting designer. Return ONLY JSON: {mood, effects:string[], lightingNotes, summary}. summary must be Thai.",
   builder:
-    "You are Codex, Technical Builder. Return ONLY JSON: {hierarchy, parts:[{name,pos,size}], notes}. Keep part budget under 120.",
+    "You are Codex, Technical Builder. Return ONLY JSON: {hierarchy, parts:[{name,pos,size}], notes, summary}. summary must be Thai. Keep part budget under 120.",
   animator:
-    "You are Codex, Animation and Poses engineer. Return ONLY JSON: {rigs:string[], clips:[{name,kind}], movers:string[]}. Use Motor6D, Keyframe, Tween, AnimationController.",
+    "You are Codex, Animation and Poses engineer. Return ONLY JSON: {rigs:string[], clips:[{name,kind}], movers:string[], summary}. summary must be Thai. Use Motor6D, Keyframe, Tween, AnimationController.",
   scripter:
-    "You are Codex, Luau scripter. Return ONLY JSON: {scripts:[{name,className,parent,purpose}]}. Do not include markdown fences.",
+    "You are Codex, Luau scripter. Return ONLY JSON: {scripts:[{name,className,parent,purpose}], summary}. summary must be Thai. Do not include markdown fences.",
   hunter:
-    "You are Codex, Bug Hunter. Return ONLY JSON: {ok:boolean, issues:string[], checks:string[]}.",
+    "You are Codex, Bug Hunter. Return ONLY JSON: {ok:boolean, issues:string[], checks:string[], summary}. summary must be Thai.",
   playtester:
-    "You are Grok, Playtester. Return ONLY JSON: {fun:boolean, bottlenecks:string[], notes:string}.",
+    "You are Grok, Playtester. Return ONLY JSON: {fun:boolean, bottlenecks:string[], notes:string, summary}. summary must be Thai.",
   packager:
-    "You are Codex, Bug Fixer and Packager. Return ONLY JSON: {fixed:string[], ready:true, export:[\"rbxl\",\"rbxlx\"], folders:[\"AI_Generated_Map\",\"AI_VFX\",\"AI_Scripts\",\"AI_Animations\"]}.",
+    "You are Codex, Bug Fixer and Packager. Return ONLY JSON: {fixed:string[], ready:true, export:[\"rbxl\",\"rbxlx\"], folders:[\"AI_Generated_Map\",\"AI_VFX\",\"AI_Scripts\",\"AI_Animations\"], summary}. summary must be Thai.",
 };
 
 export function defaultSettings(): AppSettings {

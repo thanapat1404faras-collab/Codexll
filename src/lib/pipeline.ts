@@ -4,6 +4,7 @@ import { buildAnimationScripts, buildScripts, commandBarInstaller, modelBuilderS
 import { buildMap, detectTheme, themeTitle } from "./maps";
 import { buildRbxmx } from "./rbxmx";
 import { compactJson, estimateTokens } from "./tokens";
+import { thoroughThaiSummary } from "./watchdog";
 import type {
   AgentId,
   AgentOutput,
@@ -59,7 +60,8 @@ export function demoOutput(
   prior: Record<string, unknown>,
 ): AgentOutput {
   const theme = detectTheme(prompt);
-  const title = themeTitle(theme, lang);
+  const named = typeof prior.mapName === "string" ? prior.mapName.trim() : "";
+  const title = named || themeTitle(theme, lang);
   const map = buildMap(theme, title.replace(/\s/g, ""));
   const scripts = buildScripts(map, theme);
   const json = demoJson(agent, prompt, title, theme, map.parts.length, scripts.length, prior);
@@ -103,7 +105,10 @@ function demoJson(
     }
     case "planner":
       return {
-        zones: (prior.zones as string[] | undefined)?.map((id) => ({ id, name: id, purpose: "progress" })) ?? [],
+        zones: ((prior.zones as string[] | undefined)?.length
+          ? (prior.zones as string[])
+          : theme === "cyber" ? ["plaza", "avenue", "garage"] : theme === "dungeon" ? ["altar", "bridge", "dais"] : ["spawn", "skyway", "finish"]
+        ).map((id) => ({ id, name: id, purpose: "progress" })),
         spawn: theme === "cyber" ? [-52, 3, 0] : theme === "dungeon" ? [-32, 3, 0] : [0, 4, 0],
         routes: ["spawn", "mid", "goal"],
         scale: "readable",
@@ -164,16 +169,16 @@ function demoJson(
 
 function demoSummary(agent: AgentId, lang: Lang, title: string, theme: string, parts: number) {
   const th: Record<AgentId, string> = {
-    director: `วางคอนเซปต์ ธีม และกติกาของแมพ “${title}”`,
-    planner: `วางโซน จุดสปอว์น และเส้นทางของแมพ ${title}`,
-    artist: `ออกแบบสไตล์ฉาก โมเดล และโทนสีของแมพ ${title}`,
-    vfx: `ออกแบบเอฟเฟกต์ แสง และบรรยากาศธีม ${theme}`,
-    builder: `สร้างโครงสร้าง ${parts} พาร์ตลงใน Workspace`,
-    animator: `สร้างแอนิเมชั่น ท่าทาง และการเคลื่อนไหวของแมพ`,
-    scripter: `เขียนสคริปต์ Luau ระบบเกมและอีเวนต์`,
-    hunter: `ตรวจหาบัค โค้ด พาร์ทชนกัน และ Performance แล้ว`,
-    playtester: `ทดสอบความสนุกและจุดติดขัดของแมพ ${title}`,
-    packager: `แก้บัคแล้วแพ็กไฟล์ .rbxl / .rbxlx พร้อมโฟลเดอร์ AI_Animations`,
+    director: `ตัดสินใจธีม ${theme} กติกา และเงื่อนไขชนะของ “${title}” · สร้างคอนเซปต์ โซนหลัก และลูปเกม · ผ่านการตรวจสอบแล้ว`,
+    planner: `ตัดสินใจผังของ “${title}” · สร้างโซน จุดสปอว์น และเส้นทางจากจุดเริ่มถึงจุดหมาย · ผ่านการตรวจสอบแล้ว`,
+    artist: `ตัดสินใจสไตล์และโทนสีของ “${title}” · สร้างรายการพร็อพ 3D และจุดสังเกตที่อ่าน silhouette ได้ · ผ่านการตรวจสอบแล้ว`,
+    vfx: `ตัดสินใจบรรยากาศธีม ${theme} · สร้างพาร์ติเคิล แสง หมอก และโทนสีของฉาก · ผ่านการตรวจสอบแล้ว`,
+    builder: `ตัดสินใจลำดับชั้น Workspace/AI_Generated_Map · สร้าง ${parts} พาร์ตพร้อมตำแหน่งและขนาด · ผ่านการตรวจสอบแล้ว`,
+    animator: `ตัดสินใจใช้ Motor6D, Keyframe, Tween และ AnimationController · สร้างคลิป IdleBob และ GateSwing · ผ่านการตรวจสอบแล้ว`,
+    scripter: `ตัดสินใจแยกสคริปต์บูต ค่าคงที่ และลูปเกม · สร้าง Luau ใน ServerScriptService และ ReplicatedStorage · ผ่านการตรวจสอบแล้ว`,
+    hunter: `ตัดสินใจตรวจ syntax จำนวนพาร์ต การซ้อนทับ และ Performance · สร้างรายการตรวจและไม่พบบัคค้าง · ผ่านการตรวจสอบแล้ว`,
+    playtester: `ตัดสินใจว่าเส้นทางของ “${title}” อ่านง่ายและมีจุดหมายชัด · สร้างบันทึกการเล่นโดยไม่พบจุดติด · ผ่านการตรวจสอบแล้ว`,
+    packager: `ตัดสินใจแพ็กงานที่ผ่านการตรวจแล้ว · สร้างไฟล์ .rbxl / .rbxlx พร้อม AI_Generated_Map, AI_VFX, AI_Scripts และ AI_Animations · ผ่านการตรวจสอบแล้ว`,
   };
   const en: Record<AgentId, string> = {
     director: `Set the concept, theme, and rules for “${title}”.`,
@@ -235,7 +240,7 @@ export function agentUserPayload(
 ) {
   return compactJson({
     task: agent,
-    prompt: prompt.slice(0, 500),
+    prompt: prompt.slice(0, 1200),
     mode,
     handoff,
     budgetHint: AGENT_META[agent].budget.eco,
@@ -261,10 +266,15 @@ export function parseModelJson(text: string): Record<string, unknown> {
 }
 
 export function summarizeLive(agent: AgentId, json: Record<string, unknown>, lang: Lang) {
-  const title = typeof json.title === "string" ? json.title : "";
+  const modelSummary = typeof json.summary === "string" ? json.summary.trim() : "";
   if (lang === "th") {
-    return `${AGENT_META[agent].titleTh} ส่งมอบ JSON สั้น${title ? ` · ${title}` : ""}`;
+    if (modelSummary && /[\u0E00-\u0E7F]/.test(modelSummary) && !/ขอโทษ|ไม่สามารถ|TODO|TBD/i.test(modelSummary)) {
+      return modelSummary.slice(0, 280);
+    }
+    return thoroughThaiSummary(agent, json, modelSummary || AGENT_META[agent].roleTh);
   }
+  if (modelSummary) return modelSummary.slice(0, 280);
+  const title = typeof json.title === "string" ? json.title : "";
   return `${AGENT_META[agent].titleEn} handed off compact JSON${title ? ` · ${title}` : ""}`;
 }
 

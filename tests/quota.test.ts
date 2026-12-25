@@ -19,4 +19,6 @@ test("recognizes quota errors without treating ordinary failures as quota", () =
   assert.equal(isQuotaError(new QuotaError("quota_exhausted", 9)), true);
   assert.equal(isQuotaError(new Error("quota_exhausted")), true);
   assert.equal(isQuotaError(new Error("live_failed")), false);
+  assert.equal(isQuotaError(new Error("rate_limited")), true);
+  assert.equal(isQuotaError(new Error("local_429")), true);
 });
