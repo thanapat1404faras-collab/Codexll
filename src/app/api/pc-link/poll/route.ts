@@ -5,7 +5,7 @@ import { privateJson } from "@/lib/requireViewer";
 export const runtime = "nodejs";
 
 export async function GET(req: Request) {
-  const limited = pcLinkRate("pc-link-poll", 360);
+  const limited = pcLinkRate("pc-link-poll", 360, req);
   if (limited) return limited;
   const token = new URL(req.url).searchParams.get("token") || "";
   try {

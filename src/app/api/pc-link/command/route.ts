@@ -4,7 +4,7 @@ import { pcLinkBody, pcLinkError, pcLinkJson, pcLinkRate, readPcLinkToken } from
 export const runtime = "nodejs";
 
 export async function POST(req: Request) {
-  const limited = pcLinkRate("pc-link-command", 60);
+  const limited = pcLinkRate("pc-link-command", 60, req);
   if (limited) return limited;
   const parsed = await pcLinkBody<Record<string, unknown>>(req, 8000);
   if ("error" in parsed) return parsed.error;

@@ -5,7 +5,7 @@ import { privateJson } from "@/lib/requireViewer";
 export const runtime = "nodejs";
 
 export async function POST(req: Request) {
-  const limited = pcLinkRate("pc-link-result", 120);
+  const limited = pcLinkRate("pc-link-result", 120, req);
   if (limited) return limited;
   const parsed = await pcLinkBody<{ token?: string; commandId?: string; ok?: boolean; message?: string; runningApps?: unknown }>(
     req,

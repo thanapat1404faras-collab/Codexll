@@ -100,7 +100,7 @@ test("PC Link relay pairs, queues a safe command, and reports the result", async
   assert.equal(paired.headers.get("content-type")?.includes("application/json"), true);
   const session = (await paired.json()) as { pairCode?: string; deviceToken?: string };
   assert.equal(paired.status, 200);
-  assert.match(session.pairCode || "", /^NOVA-[A-Z0-9]{4}$/);
+  assert.match(session.pairCode || "", /^NOVA-[A-Z0-9]{10}$/);
   assert.ok(session.deviceToken);
   assert.match(paired.headers.get("set-cookie") || "", /nova_pc_link=/);
   assert.match(paired.headers.get("set-cookie") || "", /HttpOnly/i);

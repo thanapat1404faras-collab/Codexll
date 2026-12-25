@@ -132,11 +132,11 @@ export default function PcLinkPanel({ lang, compact = false }: { lang: Lang; com
           <input
             value={pairInput}
             onChange={(e) => setPairInput(e.target.value.toUpperCase())}
-            placeholder="NOVA-XXXX"
-            maxLength={9}
+            placeholder="NOVA-XXXXXXXXXX"
+            maxLength={16}
           />
         </label>
-        <button type="button" className="pill" disabled={busy || pairInput.trim().length < 9} onClick={() => void syncPairCode()}>
+        <button type="button" className="pill" disabled={busy || pairInput.replace(/[\s-]+/g, "").length < 14} onClick={() => void syncPairCode()}>
           {t(lang, "ใช้รหัสนี้", "Use this code")}
         </button>
       </div>

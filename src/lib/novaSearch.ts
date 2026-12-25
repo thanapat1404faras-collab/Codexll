@@ -262,9 +262,9 @@ export async function deepWebSearch(query: string, keys: NovaSearchKeys = {}): P
       : "",
   ].filter(Boolean);
 
-  const cseKey = cleanKey(keys.googleCseKey) || cleanKey(process.env.GOOGLE_CSE_API_KEY) || cleanKey(process.env.GOOGLE_API_KEY);
-  const cseCx = cleanKey(keys.googleCseCx) || cleanKey(process.env.GOOGLE_CSE_CX) || cleanKey(process.env.GOOGLE_CSE_ID);
-  const serperKey = cleanKey(keys.serperKey) || cleanKey(process.env.SERPER_API_KEY);
+  const cseKey = cleanKey(keys.googleCseKey);
+  const cseCx = cleanKey(keys.googleCseCx);
+  const serperKey = cleanKey(keys.serperKey);
 
   const settled = await Promise.allSettled([
     /อากาศ|weather/i.test(original) ? fetchBangkokWeather() : Promise.resolve([] as NovaSource[]),

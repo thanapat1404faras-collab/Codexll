@@ -22,7 +22,7 @@ import {
   type NovaSource,
 } from "@/lib/novaSearch";
 import { bangkokDateReply, bangkokTimeReply, parseNovaCommand } from "@/lib/novaCommands";
-import { privateJson, requireViewer } from "@/lib/requireViewer";
+import { privateJson } from "@/lib/requireViewer";
 import type { Lang } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -60,9 +60,6 @@ type Body = {
 };
 
 export async function POST(req: NextRequest) {
-  const denied = await requireViewer(req);
-  if (denied) return denied;
-
   try {
     return await handleNovaChat(req);
   } catch {
@@ -189,9 +186,9 @@ function collectSearchKeys(body: Body): NovaSearchKeys {
 
 function collectCredentials(body: Body): BrainCredential[] {
   const keys = {
-    gemini: cleanKey(body.keys?.gemini) || cleanKey(process.env.GEMINI_API_KEY),
-    openai: cleanKey(body.keys?.openai) || cleanKey(process.env.OPENAI_API_KEY),
-    grok: cleanKey(body.keys?.grok) || cleanKey(process.env.XAI_API_KEY),
+    gemini: cleanKey(body.keys?.gemini),
+    openai: cleanKey(body.keys?.openai),
+    grok: cleanKey(body.keys?.grok),
   };
   const legacyProvider = String(body.provider || "").trim();
   const legacyKey = cleanKey(body.apiKey);

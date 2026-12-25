@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { synthesizeEdge, type NeuralVoice } from "@/lib/edgeTts";
 import { allowRequest, readJsonLimited } from "@/lib/netGuard";
-import { privateJson, requireViewer } from "@/lib/requireViewer";
+import { privateJson } from "@/lib/requireViewer";
 import { chunkSpeechText, cleanSpeechText } from "@/lib/ttsText";
 
 export const runtime = "nodejs";
@@ -24,9 +24,6 @@ type Body = {
 };
 
 export async function POST(req: NextRequest) {
-  const denied = await requireViewer(req);
-  if (denied) return denied;
-
   if (!allowRequest("tts", 90)) {
     return privateJson({ error: "rate_limited" }, 429);
   }

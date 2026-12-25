@@ -17,7 +17,7 @@ const EMPTY = {
 };
 
 export async function GET(req: Request) {
-  const limited = pcLinkRate("pc-link-status", 600);
+  const limited = pcLinkRate("pc-link-status", 600, req);
   if (limited) return limited;
   const token = readPcLinkToken(req);
   if (!token) return pcLinkJson(EMPTY);

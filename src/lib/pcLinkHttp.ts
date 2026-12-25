@@ -3,9 +3,17 @@ import { privateJson } from "./requireViewer";
 
 export const PC_LINK_COOKIE = "nova_pc_link";
 
-export function pcLinkRate(bucket: string, max: number) {
-  if (allowRequest(bucket, max)) return null;
+export function pcLinkRate(bucket: string, max: number, req?: Request) {
+  const key = req ? `${bucket}:${clientIp(req)}` : bucket;
+  if (allowRequest(key, max)) return null;
   return privateJson({ error: "rate_limited" }, 429);
+}
+
+function clientIp(req: Request) {
+  const forwarded = String(req.headers.get("x-forwarded-for") || "")
+    .split(",")[0]
+    ?.trim();
+  return forwarded || String(req.headers.get("x-real-ip") || "").trim() || "local";
 }
 
 export async function pcLinkBody<T>(req: Request, maxBytes = 48_000) {
@@ -40,8 +48,10 @@ export function pcLinkJson(data: unknown, status = 200, cookie?: string) {
 export function pcLinkError(err: unknown) {
   const code = err instanceof Error ? err.message : "pc_link_error";
   const status =
-    code === "invalid_token" || code === "pair_not_found"
+    code === "invalid_token"
       ? 401
+      : code === "pair_not_found"
+        ? 404
       : code === "not_paired" || code === "pc_offline"
         ? 409
         : code === "invalid_action" ||

@@ -62,9 +62,10 @@ export async function resetPcLinkStore() {
 }
 
 export async function pairPcLink(input?: { pairCode?: string; token?: string }): Promise<PcSessionView> {
-  const wanted = normalizePairCode(input?.pairCode || "");
-  if (wanted) {
-    const session = await loadByCode(wanted);
+  const rawCode = String(input?.pairCode || "").trim();
+  if (rawCode) {
+    const wanted = normalizePairCode(rawCode);
+    const session = wanted ? await loadByCode(wanted) : null;
     if (!session) throw new Error("pair_not_found");
     return viewOf(session);
   }
@@ -76,6 +77,7 @@ export async function pairPcLink(input?: { pairCode?: string; token?: string }):
       /* mint a fresh public session when the saved token is gone */
     }
   }
+  await pruneIdleSessions();
   const deviceToken = randomBytes(24).toString("hex");
   const session: PcSession = {
     ownerSub: `pc:${deviceToken}`,
@@ -91,6 +93,20 @@ export async function pairPcLink(input?: { pairCode?: string; token?: string }):
   };
   await insertSession(session);
   return viewOf(session);
+}
+
+async function pruneIdleSessions() {
+  const rows = await sql<{ n: string | number }>("select count(*) as n from pc_link_sessions");
+  if (Number(rows[0]?.n || 0) < 2500) return;
+  await sql(
+    `delete from pc_link_sessions
+     where owner_sub in (
+       select owner_sub from pc_link_sessions
+       where last_seen = 0
+       order by pair_code
+       limit 200
+     )`,
+  );
 }
 
 export async function pcLinkStatusByToken(token: string): Promise<PcSessionView> {
@@ -218,7 +234,8 @@ export function safeOpenUrl(value: string) {
 }
 
 async function sessionByToken(token: string, query: SqlQuery = sql, lock = false) {
-  const clean = String(token || "").trim();
+  const clean = String(token || "").trim().toLowerCase();
+  if (!/^[a-f0-9]{48}$/.test(clean)) throw new Error("invalid_token");
   const rows = await query<SessionRow>(
     `select * from pc_link_sessions where device_token = $1${lock ? " for update" : ""}`,
     [clean],
@@ -363,7 +380,7 @@ function isOnline(session: PcSession) {
 async function mintPairCode(): Promise<string> {
   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   let code = "";
-  const bytes = randomBytes(4);
+  const bytes = randomBytes(10);
   for (const byte of bytes) code += alphabet[byte % alphabet.length];
   const pairCode = `NOVA-${code}`;
   const existing = await sql("select 1 from pc_link_sessions where pair_code = $1", [pairCode]);
@@ -371,8 +388,9 @@ async function mintPairCode(): Promise<string> {
 }
 
 function normalizePairCode(value: string) {
-  const clean = value.trim().toUpperCase().replace(/\s+/g, "");
-  return /^NOVA-[A-Z0-9]{4}$/.test(clean) ? clean : "";
+  const clean = value.trim().toUpperCase().replace(/[\s-]+/g, "");
+  const match = /^NOVA([A-Z0-9]{10})$/.exec(clean);
+  return match ? `NOVA-${match[1]}` : "";
 }
 
 function cleanAppName(value: string) {

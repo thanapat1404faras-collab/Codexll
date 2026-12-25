@@ -1788,8 +1788,8 @@ function SettingsModal({
           <p className="muted">
             {t(
               lang,
-              "NOVA ใช้คีย์ GEMINI_API_KEY, OPENAI_API_KEY และ XAI_API_KEY ได้ทั้งจากช่องนี้และจากเซิร์ฟเวอร์ ถ้ามี GOOGLE_CSE_API_KEY, GOOGLE_CSE_CX หรือ SERPER_API_KEY จะใช้ค้น Google แบบลึกเพิ่ม ถ้ายังไม่มีคีย์ จะใช้สมองสำรองพร้อมผลค้นเว็บสด",
-              "NOVA can use GEMINI_API_KEY, OPENAI_API_KEY, and XAI_API_KEY from these fields or the server. GOOGLE_CSE_API_KEY, GOOGLE_CSE_CX, and SERPER_API_KEY unlock deeper Google search. Without a key, the fallback brain still uses live web findings.",
+              "NOVA ใช้คีย์จากช่องนี้เท่านั้น ถ้ายังไม่มีคีย์ จะใช้สมองสำรองพร้อมผลค้นเว็บสด",
+              "NOVA uses keys from these fields only. Without a key, the fallback brain still uses live web findings.",
             )}
           </p>
         </div>
