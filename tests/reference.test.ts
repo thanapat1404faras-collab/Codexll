@@ -113,7 +113,11 @@ test("analyze-reference rejects a private link without crashing", async () => {
   const response = await POST(
     new Request("http://localhost/api/analyze-reference", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+        origin: "http://localhost",
+        "sec-fetch-site": "same-origin",
+      },
       body: JSON.stringify({ url: "http://127.0.0.1/private-video", referenceFocus: "โทนสีและแสง" }),
     }) as never,
   );

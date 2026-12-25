@@ -48,14 +48,14 @@ export const DIVISIONS: DivisionCard[] = [
   },
   {
     id: "apps",
-    nameTh: "แผนกแอปและคอมพิวเตอร์",
-    nameEn: "Workstation Division",
-    leadTh: "NOVA PC Link",
-    leadEn: "NOVA PC Link",
-    dutyTh: "เปิดแอปในเครื่อง เชื่อมคอม และดูสถานะฮาร์ดแวร์",
-    dutyEn: "Local apps, PC Link, and hardware telemetry.",
-    speedTh: "คำสั่งเครื่องทันที",
-    speedEn: "Immediate device commands",
+    nameTh: "แผนกแอปในเครื่อง",
+    nameEn: "Local Apps Launcher",
+    leadTh: "ตัวเปิดแอปในเครื่อง",
+    leadEn: "Local Apps Launcher",
+    dutyTh: "เปิดแอปในเครื่อง 9 ตัว และดูสถานะเครื่องกับเครือข่าย",
+    dutyEn: "Nine local app launchers plus live device and network status.",
+    speedTh: "เปิดแอปทันที",
+    speedEn: "Instant local launch",
   },
 ];
 

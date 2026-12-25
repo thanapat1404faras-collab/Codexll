@@ -3,16 +3,6 @@ import test from "node:test";
 
 process.env.PGLITE_MEMORY = "1";
 import { POST } from "../src/app/api/nova-chat/route.ts";
-import { loginOwnerCookie, resetOwnerAndPcLink, sameOriginHeaders } from "./ownerSession.ts";
-
-let ownerCookie = "";
-async function novaHeaders() {
-  if (!ownerCookie) {
-    await resetOwnerAndPcLink();
-    ownerCookie = (await loginOwnerCookie()).cookie;
-  }
-  return sameOriginHeaders({ cookie: ownerCookie });
-}
 import { novaFallbackReply, novaSystemPrompt, stripMapIdea } from "../src/lib/novaPersona.ts";
 import {
   appOpenedReply,
@@ -36,6 +26,14 @@ import {
   searchQueryFromUser,
 } from "../src/lib/novaSearch.ts";
 import { splitSpeechChunks } from "../src/lib/ttsText.ts";
+
+function novaHeaders() {
+  return {
+    "content-type": "application/json",
+    origin: "http://127.0.0.1",
+    "sec-fetch-site": "same-origin",
+  };
+}
 
 test("NOVA fallback talks casually and still remembers a name", () => {
   const hello = novaFallbackReply({
@@ -122,7 +120,7 @@ test("nova-chat returns JSON fallback without an API key", async () => {
   const response = await POST(
     new Request("http://127.0.0.1/api/nova-chat", {
       method: "POST",
-      headers: await novaHeaders(),
+      headers: novaHeaders(),
       body: JSON.stringify({
         botName: "NOVA",
         lang: "th",
@@ -147,7 +145,7 @@ test("nova-chat keeps casual Thai chat short and human", async () => {
   const response = await POST(
     new Request("http://127.0.0.1/api/nova-chat", {
       method: "POST",
-      headers: await novaHeaders(),
+      headers: novaHeaders(),
       body: JSON.stringify({
         botName: "NOVA",
         lang: "th",
@@ -166,29 +164,29 @@ test("nova-chat keeps casual Thai chat short and human", async () => {
 
 test("NOVA commands open apps, switch zones, and answer Bangkok time", () => {
   const discord = parseNovaCommand("เปิด Discord");
-  assert.equal(discord?.type, "pc-open");
-  if (discord?.type === "pc-open") {
-    assert.equal(discord.fallback?.protocol, "discord://");
-    assert.equal(appOpenedReply(discord.fallback!, "th"), "เปิด Discord ให้แล้วนะ");
+  assert.equal(discord?.type, "app");
+  if (discord?.type === "app") {
+    assert.equal(discord.app.protocol, "discord://");
+    assert.equal(appOpenedReply(discord.app, "th"), "เปิด Discord ให้แล้วนะ");
   }
-  assert.equal(parseNovaCommand("เปิด Roblox Studio")?.type, "pc-open");
-  assert.equal(parseNovaCommand("เปิด LINE")?.type, "pc-open");
-  assert.equal(parseNovaCommand("เปิด VS Code")?.type, "pc-open");
-  assert.equal(parseNovaCommand("เปิด Antigravity")?.type, "pc-open");
-  assert.equal(parseNovaCommand("เปิด Steam")?.type, "pc-open");
-  assert.equal(parseNovaCommand("เปิด TikTok LIVE Studio")?.type, "pc-open");
-  assert.equal(parseNovaCommand("เปิด Roblox")?.type, "pc-open");
-  assert.equal(parseNovaCommand("เปิด Grok Bot")?.type, "pc-open");
-  assert.equal(parseNovaCommand("เปิด Blender")?.type, "pc-open");
-  assert.equal(parseNovaCommand("เปิดเครื่องคิดเลข")?.type, "pc-open");
-  assert.equal(parseNovaCommand("ปิด Discord")?.type, "pc-close");
-  assert.equal(parseNovaCommand("คอมเปิดอะไรอยู่บ้าง")?.type, "pc-list");
-  assert.equal(parseNovaCommand("ปิดเสียงคอม")?.type, "pc-volume");
-  assert.equal(parseNovaCommand("ล็อกหน้าจอคอม")?.type, "pc-lock");
+  assert.equal(parseNovaCommand("เปิด Roblox Studio")?.type, "app");
+  assert.equal(parseNovaCommand("เปิด LINE")?.type, "app");
+  assert.equal(parseNovaCommand("เปิด VS Code")?.type, "app");
+  assert.equal(parseNovaCommand("เปิด Antigravity")?.type, "app");
+  assert.equal(parseNovaCommand("เปิด Steam")?.type, "app");
+  assert.equal(parseNovaCommand("เปิด TikTok LIVE Studio")?.type, "app");
+  assert.equal(parseNovaCommand("เปิด Roblox")?.type, "app");
+  assert.equal(parseNovaCommand("เปิด Grok Bot")?.type, "app");
+  assert.equal(parseNovaCommand("เปิด Blender"), null);
+  assert.equal(parseNovaCommand("เปิดเครื่องคิดเลข"), null);
+  assert.equal(parseNovaCommand("ปิด Discord"), null);
+  assert.equal(parseNovaCommand("คอมเปิดอะไรอยู่บ้าง"), null);
+  assert.equal(parseNovaCommand("ปิดเสียงคอม"), null);
+  assert.equal(parseNovaCommand("ล็อกหน้าจอคอม"), null);
   const studio = parseNovaCommand("เปิด Roblox Studio");
   const player = parseNovaCommand("เปิด Roblox");
-  assert.equal(studio?.type === "pc-open" ? studio.fallback?.id : "", "roblox-studio");
-  assert.equal(player?.type === "pc-open" ? player.fallback?.id : "", "roblox-player");
+  assert.equal(studio?.type === "app" ? studio.app.id : "", "roblox-studio");
+  assert.equal(player?.type === "app" ? player.app.id : "", "roblox-player");
   assert.deepEqual(parseNovaCommand("ไปโซนสร้างแมพ"), { type: "zone", zone: "map" });
   assert.deepEqual(parseNovaCommand("เปิดหน้าแอป"), { type: "zone", zone: "apps" });
   assert.equal(zoneSwitchedReply("map", "th"), "ไปโซนสร้างแมพให้แล้วนะ");
@@ -205,7 +203,7 @@ test("nova-chat answers live Bangkok time without searching", async () => {
   const response = await POST(
     new Request("http://127.0.0.1/api/nova-chat", {
       method: "POST",
-      headers: await novaHeaders(),
+      headers: novaHeaders(),
       body: JSON.stringify({
         botName: "NOVA",
         lang: "th",

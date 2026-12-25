@@ -10,7 +10,6 @@ import {
   saveHiddenApps,
   type LocalApp,
 } from "@/lib/localApps";
-import PcLinkPanel from "./PcLinkPanel";
 import type { Lang } from "@/lib/types";
 
 export default function LocalAppsZone({ lang }: { lang: Lang }) {
@@ -50,12 +49,12 @@ export default function LocalAppsZone({ lang }: { lang: Lang }) {
   }
 
   return (
-    <section className="apps-zone" aria-label={t(lang, "แผนกแอปและคอมพิวเตอร์", "Workstation Division")}>
+    <section className="apps-zone" aria-label={t(lang, "แผนกแอปในเครื่อง", "Local Apps Launcher")}>
       <header className="apps-toolbar">
         <div>
-          <p className="nova-kicker">{t(lang, "WORKSTATION DIVISION", "WORKSTATION DIVISION")}</p>
-          <h2>{t(lang, "แผนกแอปและคอมพิวเตอร์", "Workstation & PC Link Division")}</h2>
-          <p>{t(lang, "แอปในเครื่อง 9 ตัวบน KAIZEN, NOVA PC Link และการควบคุมเปิดปิดจากระยะไกล", "Nine verified local apps on KAIZEN, NOVA PC Link, and remote open/close controls.")}</p>
+          <p className="nova-kicker">{t(lang, "LOCAL APPS LAUNCHER", "LOCAL APPS LAUNCHER")}</p>
+          <h2>{t(lang, "แผนกแอปในเครื่อง", "Local Apps Launcher")}</h2>
+          <p>{t(lang, "เปิดแอปในเครื่อง 9 ตัวด้วยโปรโตคอล Windows จากเบราว์เซอร์ได้ทันที", "Open nine verified Windows apps with one-click URI launchers in this browser.")}</p>
         </div>
         <div className="apps-toolbar-actions">
           <label className="apps-search">
@@ -71,8 +70,6 @@ export default function LocalAppsZone({ lang }: { lang: Lang }) {
           </button>
         </div>
       </header>
-
-      <PcLinkPanel lang={lang} />
 
       {LOCAL_APP_CATEGORIES.map((category) => {
         const apps = visible.filter((app) => app.category === category.id);

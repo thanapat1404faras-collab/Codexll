@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { allowClientRequest, postPinnedJson, readJsonLimited, resolvePublicHost } from "@/lib/netGuard";
+import { allowClientRequest, postPinnedJson, readJsonLimited, resolvePublicHost, sameOriginMutation } from "@/lib/netGuard";
 import { isQuotaText, parseRetryAfter } from "@/lib/quota";
 import {
   blueprintFromText,
@@ -9,7 +9,7 @@ import {
   REFERENCE_BLOCKED_NOTE,
 } from "@/lib/reference";
 import { fetchImageDataUrl, readReferenceLink } from "@/lib/referenceFetch";
-import { privateJson, requireViewer } from "@/lib/requireViewer";
+import { privateJson } from "@/lib/requireViewer";
 import type { ReferenceBlueprint } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -26,8 +26,7 @@ type Body = {
 const IMAGE_DATA = /^data:image\/(png|jpeg|jpg|webp);base64,[a-z0-9+/=\s]+$/i;
 
 export async function POST(req: NextRequest) {
-  const denied = await requireViewer(req);
-  if (denied) return denied;
+  if (!sameOriginMutation(req)) return privateJson({ error: "forbidden" }, 403);
   if (!allowClientRequest(req, "analyze-reference", 20)) {
     return privateJson({ error: "rate_limited" }, 429);
   }

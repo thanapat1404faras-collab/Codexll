@@ -1,10 +1,11 @@
 import { AGENT_META, AGENT_ORDER } from "./catalog";
+import { formatMetric, type DeviceSnapshot } from "./deviceStatus";
+import { LOCAL_APPS } from "./localApps";
 import type { AgentEvolutionState } from "./evolution";
-import type { PcSessionView, PcTelemetry } from "./pcLinkShared";
 import type { AgentId, Lang, NodeStatus, TimelineEvent } from "./types";
 import type { ZeroErrorEntry } from "./zeroError";
 
-export type SheetDivision = "สร้างเกม" | "พูดคุย" | "ค้นหาข้อมูล" | "เชื่อมคอม" | "ควบคุมคุณภาพ";
+export type SheetDivision = "สร้างเกม" | "พูดคุย" | "ค้นหาข้อมูล" | "แอปในเครื่อง" | "ควบคุมคุณภาพ";
 
 export type OpsEvent = {
   id: string;
@@ -32,16 +33,10 @@ export type ActivityRow = {
   result: string;
 };
 
-export type PcSheetRow = {
-  hostname: string;
-  online: string;
-  cpu: string;
-  gpu: string;
-  ram: string;
-  disk: string;
-  net: string;
-  ping: string;
-  apps: string;
+export type DeviceSheetRow = {
+  item: string;
+  status: string;
+  value: string;
 };
 
 export function bangkokStamp(at = Date.now()) {
@@ -70,11 +65,6 @@ export function toTsv(headers: string[], rows: string[][]) {
   return [headers, ...rows].map((row) => row.map((cell) => String(cell ?? "").replace(/\t/g, " ")).join("\t")).join("\n");
 }
 
-function metric(value: number | null | undefined, suffix = "") {
-  if (value == null || !Number.isFinite(value)) return "—";
-  return `${value}${suffix}`;
-}
-
 function forgeStatus(status: NodeStatus, quotaPaused: boolean, replaced: boolean): RosterRow["status"] {
   if (quotaPaused || status === "waiting") return "Quota Paused";
   if (status === "running") return "Working";
@@ -91,11 +81,11 @@ export function buildRosterRows(opts: {
   quotaAgent?: AgentId | null;
   novaBusy?: boolean;
   researchBusy?: boolean;
-  pcOnline?: boolean;
+  deviceOnline?: boolean;
   lastForgeAt?: number;
   lastNovaAt?: number;
   lastResearchAt?: number;
-  lastPcAt?: number;
+  lastDeviceAt?: number;
 }): RosterRow[] {
   const copilot = "Grok + GPT 6.3 Astra";
   const replacedRoles = new Set(
@@ -143,14 +133,14 @@ export function buildRosterRows(opts: {
       lastActive: opts.lastResearchAt ? bangkokStamp(opts.lastResearchAt) : "—",
     },
     {
-      division: opts.lang === "th" ? "เชื่อมคอม" : "Workstation",
-      agentId: "pc-link",
-      role: opts.lang === "th" ? "ตัวเชื่อมคอมพิวเตอร์" : "PC Link Agent",
+      division: opts.lang === "th" ? "แอปในเครื่อง" : "Local Apps",
+      agentId: "local-apps",
+      role: opts.lang === "th" ? "ตัวเปิดแอปในเครื่อง" : "Local Apps Launcher",
       copilot,
-      status: opts.pcOnline ? "Active" : "Active",
-      tasksDone: opts.pcOnline ? 1 : 0,
+      status: "Active",
+      tasksDone: opts.deviceOnline ? 1 : 0,
       errorCount: 0,
-      lastActive: opts.lastPcAt ? bangkokStamp(opts.lastPcAt) : "—",
+      lastActive: opts.lastDeviceAt ? bangkokStamp(opts.lastDeviceAt) : "—",
     },
     {
       division: opts.lang === "th" ? "ควบคุมคุณภาพ" : "Quality",
@@ -202,27 +192,48 @@ export function buildActivityRows(opts: {
     }));
 }
 
-export function buildPcRows(session: PcSessionView | null): PcSheetRow[] {
-  const telemetry: PcTelemetry | null = session?.online ? session.telemetry : null;
-  const apps = session?.online
-    ? session.runningApps.map((app) => app.name || app.processName).filter(Boolean).join(", ") || "—"
-    : "—";
-  return [
+export function buildDeviceRows(device: DeviceSnapshot | null, lang: Lang = "th"): DeviceSheetRow[] {
+  const online = Boolean(device?.online);
+  const rows: DeviceSheetRow[] = [
     {
-      hostname: session?.pcName || "—",
-      online: session?.online ? "Online" : "Offline",
-      cpu: metric(telemetry?.cpuPct, "%"),
-      gpu: metric(telemetry?.gpuPct, "%"),
-      ram: metric(telemetry?.ramPct, "%"),
-      disk: metric(telemetry?.diskUsedPct, "%"),
-      net:
-        telemetry?.netDownMbps == null && telemetry?.netUpMbps == null
-          ? "—"
-          : `↓${metric(telemetry?.netDownMbps)} ↑${metric(telemetry?.netUpMbps)} Mbps`,
-      ping: metric(telemetry?.pingMs, " ms"),
-      apps,
+      item: lang === "th" ? "เครือข่าย" : "Network",
+      status: online ? "Online" : "Offline",
+      value: device?.connectionType || "—",
+    },
+    {
+      item: "CPU",
+      status: device?.cpuThreads != null ? "Live" : "—",
+      value: device?.cpuThreads != null ? `${device.cpuThreads} threads` : "—",
+    },
+    {
+      item: "RAM",
+      status: device?.ramGb != null ? "Estimate" : "—",
+      value: device?.ramGb != null ? `~${device.ramGb} GB` : "—",
+    },
+    {
+      item: lang === "th" ? "ความเร็วเน็ต" : "Downlink",
+      status: device?.downlinkMbps != null ? "Live" : "—",
+      value: formatMetric(device?.downlinkMbps ?? null, " Mbps"),
+    },
+    {
+      item: "RTT",
+      status: device?.rttMs != null ? "Live" : "—",
+      value: formatMetric(device?.rttMs ?? null, " ms"),
+    },
+    {
+      item: "Ping",
+      status: device?.pingMs != null ? "Live" : "—",
+      value: formatMetric(device?.pingMs ?? null, " ms"),
     },
   ];
+  for (const app of LOCAL_APPS) {
+    rows.push({
+      item: app.name,
+      status: lang === "th" ? "ตัวเปิดในเครื่อง" : "Local launcher",
+      value: app.protocol,
+    });
+  }
+  return rows;
 }
 
 export function filterRows<T extends Record<string, string | number>>(rows: T[], query: string, division: string, divisionKey: keyof T) {

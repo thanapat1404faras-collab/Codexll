@@ -2,14 +2,11 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { t } from "@/lib/catalog";
-import { fetchOwnerStatus } from "@/lib/ownerAuthClient";
-import { fetchPcLinkStatus } from "@/lib/pcLinkClient";
-import OwnerPasscodeCard from "./OwnerPasscodeCard";
-import type { PcSessionView } from "@/lib/pcLinkShared";
+import { measureAppPing, readDeviceSnapshot, type DeviceSnapshot } from "@/lib/deviceStatus";
 import {
   bangkokStamp,
   buildActivityRows,
-  buildPcRows,
+  buildDeviceRows,
   buildRosterRows,
   filterRows,
   sortRows,
@@ -21,7 +18,7 @@ import type { AgentEvolutionState } from "@/lib/evolution";
 import type { AgentId, Lang, NodeStatus, TimelineEvent } from "@/lib/types";
 import type { ZeroErrorEntry } from "@/lib/zeroError";
 
-type SheetId = "roster" | "activity" | "pc";
+type SheetId = "roster" | "activity" | "device";
 
 export default function SummarySheet({
   lang,
@@ -55,37 +52,29 @@ export default function SummarySheet({
   const [division, setDivision] = useState("all");
   const [sortKey, setSortKey] = useState("");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
-  const [session, setSession] = useState<PcSessionView | null>(null);
-  const [ownerReady, setOwnerReady] = useState(false);
+  const [device, setDevice] = useState<DeviceSnapshot | null>(null);
   const [updatedAt, setUpdatedAt] = useState(0);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     let alive = true;
     async function refresh() {
-      try {
-        const owner = await fetchOwnerStatus();
-        if (!alive) return;
-        setOwnerReady(owner.authenticated);
-        if (!owner.authenticated) {
-          setSession(null);
-          return;
-        }
-        const next = await fetchPcLinkStatus();
-        if (!alive) return;
-        setSession(next);
-      } catch {
-        if (!alive) return;
-        setSession(null);
-      } finally {
-        if (alive) setUpdatedAt(Date.now());
-      }
+      const next = readDeviceSnapshot();
+      const pingMs = next.online ? await measureAppPing() : null;
+      if (!alive) return;
+      setDevice({ ...next, pingMs });
+      setUpdatedAt(Date.now());
     }
     void refresh();
     const timer = window.setInterval(() => void refresh(), 2000);
+    const onNet = () => void refresh();
+    window.addEventListener("online", onNet);
+    window.addEventListener("offline", onNet);
     return () => {
       alive = false;
       window.clearInterval(timer);
+      window.removeEventListener("online", onNet);
+      window.removeEventListener("offline", onNet);
     };
   }, []);
 
@@ -104,22 +93,22 @@ export default function SummarySheet({
         quotaAgent,
         novaBusy,
         researchBusy,
-        pcOnline: Boolean(session?.online),
+        deviceOnline: Boolean(device?.online),
         lastForgeAt: timeline[0]?.at,
         lastNovaAt,
         lastResearchAt,
-        lastPcAt: session?.lastSeen || undefined,
+        lastDeviceAt: updatedAt || undefined,
       }),
-    [lang, statuses, outputs, evolution, audit, quotaAgent, novaBusy, researchBusy, session, timeline, lastNovaAt, lastResearchAt],
+    [lang, statuses, outputs, evolution, audit, quotaAgent, novaBusy, researchBusy, device, timeline, lastNovaAt, lastResearchAt, updatedAt],
   );
   const activity = useMemo(() => buildActivityRows({ timeline, audit, ops }), [timeline, audit, ops]);
-  const pcRows = useMemo(() => buildPcRows(session), [session]);
+  const deviceRows = useMemo(() => buildDeviceRows(device, lang), [device, lang]);
 
   const divisionPills =
     sheet === "roster"
       ? ["all", ...Array.from(new Set(roster.map((row) => row.division)))]
       : sheet === "activity"
-        ? ["all", "สร้างเกม", "พูดคุย", "ค้นหาข้อมูล", "เชื่อมคอม", "ควบคุมคุณภาพ"]
+        ? ["all", "สร้างเกม", "พูดคุย", "ค้นหาข้อมูล", "แอปในเครื่อง", "ควบคุมคุณภาพ"]
         : ["all"];
 
   const visible = useMemo(() => {
@@ -131,9 +120,9 @@ export default function SummarySheet({
       const filtered = filterRows(activity, query, division, "division");
       return sortKey ? sortRows(filtered, sortKey as keyof (typeof activity)[number], sortDir) : filtered;
     }
-    const filtered = filterRows(pcRows, query, "all", "hostname");
-    return sortKey ? sortRows(filtered, sortKey as keyof (typeof pcRows)[number], sortDir) : filtered;
-  }, [sheet, roster, activity, pcRows, query, division, sortKey, sortDir]);
+    const filtered = filterRows(deviceRows, query, "all", "item");
+    return sortKey ? sortRows(filtered, sortKey as keyof (typeof deviceRows)[number], sortDir) : filtered;
+  }, [sheet, roster, activity, deviceRows, query, division, sortKey, sortDir]);
 
   const headers =
     sheet === "roster"
@@ -145,15 +134,15 @@ export default function SummarySheet({
           ? ["เวลา", "แผนก", "งาน", "ผล"]
           : ["Timestamp", "Division", "Action", "Result"]
         : lang === "th"
-          ? ["ชื่อเครื่อง", "สถานะ", "CPU", "GPU", "RAM", "ดิสก์", "เน็ต", "ปิง", "แอปที่เปิดอยู่"]
-          : ["Hostname", "Online", "CPU", "GPU", "RAM", "Disk", "Net", "Ping", "Running apps"];
+          ? ["รายการ", "สถานะ", "ค่า"]
+          : ["Item", "Status", "Value"];
 
   const keys =
     sheet === "roster"
       ? ["division", "agentId", "role", "copilot", "status", "tasksDone", "errorCount", "lastActive"]
       : sheet === "activity"
         ? ["timestamp", "division", "action", "result"]
-        : ["hostname", "online", "cpu", "gpu", "ram", "disk", "net", "ping", "apps"];
+        : ["item", "status", "value"];
 
   const tableRows = visible.map((row) => keys.map((key) => String((row as Record<string, string | number>)[key] ?? "")));
 
@@ -187,7 +176,7 @@ export default function SummarySheet({
         <div>
           <p className="nova-kicker">{t(lang, "REAL-TIME MASTER SHEET", "REAL-TIME MASTER SHEET")}</p>
           <h2>{t(lang, "ชีตสรุปเรียลไทม์", "Real-Time Summary Sheet")}</h2>
-          <p>{t(lang, "สรุปทุกแผนก ตัวแทน AI กิจกรรม และสถานะคอมพิวเตอร์แบบสด", "Live summary of every division, AI agent, operation, and PC telemetry.")}</p>
+          <p>{t(lang, "สรุปทุกแผนก ตัวแทน AI กิจกรรม และสถานะเครื่องกับเครือข่ายแบบสด", "Live summary of every division, AI agent, operation, and device network status.")}</p>
         </div>
         <div className="summary-live">
           <span className="live-pulse">LIVE</span>
@@ -205,8 +194,8 @@ export default function SummarySheet({
           <button type="button" className={`pill ${sheet === "activity" ? "on" : ""}`} onClick={() => { setSheet("activity"); setDivision("all"); setSortKey(""); }}>
             {t(lang, "ชีต 2: ประวัติงานเรียลไทม์", "Sheet 2: Live Activity Log")}
           </button>
-          <button type="button" className={`pill ${sheet === "pc" ? "on" : ""}`} onClick={() => { setSheet("pc"); setDivision("all"); setSortKey(""); }}>
-            {t(lang, "ชีต 3: สถานะคอมพิวเตอร์", "Sheet 3: Live PC Telemetry")}
+          <button type="button" className={`pill ${sheet === "device" ? "on" : ""}`} onClick={() => { setSheet("device"); setDivision("all"); setSortKey(""); }}>
+            {t(lang, "ชีต 3: สถานะเครื่อง เครือข่าย และแอปในเครื่อง", "Sheet 3: Live Device/Network & Local Apps Status")}
           </button>
         </div>
         <div className="summary-actions">
@@ -231,10 +220,6 @@ export default function SummarySheet({
           </button>
         ))}
       </div>
-
-      {sheet === "pc" && !ownerReady ? (
-        <OwnerPasscodeCard lang={lang} onUnlocked={() => setOwnerReady(true)} />
-      ) : null}
 
       <div className="sheet-scroll">
         <table className="sheet-grid">

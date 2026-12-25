@@ -17,6 +17,16 @@ export function allowClientRequest(req: Request, bucket: string, max: number, wi
   return allowRequest(`${bucket}:${requestClientKey(req)}`, max, windowMs);
 }
 
+export function sameOriginMutation(req: Request) {
+  const site = String(req.headers.get("sec-fetch-site") || "").trim().toLowerCase();
+  if (site === "same-origin" || site === "none") return true;
+  if (site) return false;
+  const origin = String(req.headers.get("origin") || "").trim();
+  // Published hosting rewrites Host to the provider address, so Origin cannot be
+  // compared with req.url. Require a real Origin when Sec-Fetch-Site is absent.
+  return Boolean(origin && origin !== "null");
+}
+
 export function allowRequest(bucket: string, max: number, windowMs = 60_000) {
   const now = Date.now();
   if (hits.size > 4000) {

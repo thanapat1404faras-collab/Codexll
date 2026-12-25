@@ -4,7 +4,7 @@ export default function manifest(): MetadataRoute.Manifest {
   return {
     name: "AETHERFORGE",
     short_name: "AETHERFORGE",
-    description: "บริษัท AI: สร้างเกม คุยกับ NOVA ค้นหาข้อมูล เชื่อมคอมพิวเตอร์ และชีตสรุปเรียลไทม์",
+    description: "บริษัท AI: สร้างเกม คุยกับ NOVA ค้นหาข้อมูล เปิดแอปในเครื่อง และชีตสรุปเรียลไทม์",
     start_url: "/",
     display: "standalone",
     background_color: "#05070C",

@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { allowClientRequest, postPinnedJson, readJsonLimited } from "@/lib/netGuard";
+import { allowClientRequest, postPinnedJson, readJsonLimited, sameOriginMutation } from "@/lib/netGuard";
 import {
   detectNovaLang,
   humanizeNovaReply,
@@ -23,7 +23,6 @@ import {
 } from "@/lib/novaSearch";
 import { bangkokDateReply, bangkokTimeReply, parseNovaCommand } from "@/lib/novaCommands";
 import { runResearchDivision } from "@/lib/researchServer";
-import { requireOwner, sameOriginMutation } from "@/lib/ownerAuth";
 import { privateJson } from "@/lib/requireViewer";
 import type { Lang } from "@/lib/types";
 
@@ -81,8 +80,6 @@ export async function POST(req: NextRequest) {
 }
 
 async function handleNovaChat(req: NextRequest) {
-  const denied = await requireOwner(req);
-  if (denied) return denied;
   if (!allowClientRequest(req, "nova-chat", 40)) {
     return privateJson({ error: "rate_limited" }, 429);
   }

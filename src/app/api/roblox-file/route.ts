@@ -1,15 +1,13 @@
 import { NextRequest } from "next/server";
-import { allowClientRequest } from "@/lib/netGuard";
-import { privateJson, requireViewer } from "@/lib/requireViewer";
+import { allowClientRequest, sameOriginMutation } from "@/lib/netGuard";
+import { privateJson } from "@/lib/requireViewer";
 import { MAX_ROBLOX_FILE_BYTES, mergeRobloxFile, parseRobloxFile } from "@/lib/robloxFile";
 import type { ArtifactBundle } from "@/lib/types";
 
 export const runtime = "nodejs";
 
 export async function POST(req: NextRequest) {
-  const denied = await requireViewer(req);
-  if (denied) return denied;
-
+  if (!sameOriginMutation(req)) return privateJson({ error: "forbidden" }, 403);
   if (!allowClientRequest(req, "roblox-file", 24)) {
     return privateJson({ error: "rate_limited" }, 429);
   }

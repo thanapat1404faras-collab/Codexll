@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
-import { allowClientRequest, postPinnedJson, readJsonLimited, resolvePublicHost } from "@/lib/netGuard";
+import { allowClientRequest, postPinnedJson, readJsonLimited, resolvePublicHost, sameOriginMutation } from "@/lib/netGuard";
 import { isQuotaText, parseRetryAfter } from "@/lib/quota";
-import { privateJson, requireViewer } from "@/lib/requireViewer";
+import { privateJson } from "@/lib/requireViewer";
 
 export const runtime = "nodejs";
 
@@ -25,9 +25,7 @@ type Body = {
 };
 
 export async function POST(req: NextRequest) {
-  const denied = await requireViewer(req);
-  if (denied) return denied;
-
+  if (!sameOriginMutation(req)) return privateJson({ error: "forbidden" }, 403);
   if (!allowClientRequest(req, "ai", 40)) {
     return privateJson({ error: "rate_limited" }, 429);
   }
@@ -57,11 +55,12 @@ export async function POST(req: NextRequest) {
     return privateJson({ error: "invalid_key" }, 400);
   }
 
+  if (!apiKey) {
+    return privateJson({ error: "missing_key" }, 400);
+  }
+
   try {
     const target = await resolveTarget(provider, body.baseUrl);
-    if (provider !== "custom" && !apiKey) {
-      return privateJson({ error: "missing_key" }, 400);
-    }
 
     const headers: Record<string, string> = {
       "Content-Type": "application/json",

@@ -6,7 +6,7 @@ import { parseNovaCommand, zoneSwitchedReply } from "../src/lib/novaCommands.ts"
 import {
   bangkokStamp,
   buildActivityRows,
-  buildPcRows,
+  buildDeviceRows,
   buildRosterRows,
   filterRows,
   toCsv,
@@ -15,7 +15,7 @@ import type { AgentId, NodeStatus } from "../src/lib/types.ts";
 
 const idle = Object.fromEntries(AGENT_ORDER.map((id) => [id, "idle"])) as Record<AgentId, NodeStatus>;
 
-test("summary sheet builds roster, activity, PC rows, and CSV", () => {
+test("summary sheet builds roster, activity, device rows, and CSV", () => {
   const roster = buildRosterRows({
     lang: "th",
     statuses: { ...idle, director: "running" },
@@ -46,38 +46,19 @@ test("summary sheet builds roster, activity, PC rows, and CSV", () => {
   assert.equal(activity.length, 3);
   assert.ok(activity.some((row) => row.division === "ควบคุมคุณภาพ"));
 
-  const pc = buildPcRows({
-    pairCode: "",
-    deviceToken: "",
+  const device = buildDeviceRows({
     online: false,
-    pcName: "",
-    lastSeen: 0,
-    runningApps: [],
-    installedApps: [],
-    results: [],
-    telemetry: {
-      cpuPct: 0,
-      gpuPct: 0,
-      gpuTempC: 0,
-      gpuVramUsedMb: 0,
-      gpuVramTotalMb: 0,
-      gpuName: "",
-      ramUsedGb: 0,
-      ramTotalGb: 0,
-      ramPct: 0,
-      diskUsedPct: 0,
-      diskFreeGb: 0,
-      netDownMbps: 0,
-      netUpMbps: 0,
-      pingMs: 0,
-      uptimeSec: 0,
-      batteryPct: 0,
-      batteryCharging: false,
-    },
-  });
-  assert.equal(pc[0]?.online, "Offline");
-  assert.equal(pc[0]?.cpu, "—");
-  assert.equal(pc[0]?.hostname, "—");
+    cpuThreads: 8,
+    ramGb: 8,
+    downlinkMbps: 12.5,
+    rttMs: 40,
+    connectionType: "wifi",
+    pingMs: null,
+  }, "th");
+  assert.equal(device[0]?.status, "Offline");
+  assert.equal(device[1]?.value, "8 threads");
+  assert.equal(device.some((row) => row.value === "discord://"), true);
+  assert.equal(device.length, 15);
 
   const csv = toCsv(["Division", "Role"], [["สร้างเกม", "Planner, Lead"]]);
   assert.match(csv, /"Planner, Lead"/);

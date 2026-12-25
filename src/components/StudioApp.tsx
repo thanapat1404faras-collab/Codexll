@@ -2,16 +2,14 @@
 
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { fetchPcLinkStatus } from "@/lib/pcLinkClient";
+import { measureAppPing, readDeviceSnapshot } from "@/lib/deviceStatus";
 import { applyUiTheme, UI_THEME_META, UI_THEMES } from "@/lib/uiTheme";
 import AetherforgeMark from "./AetherforgeMark";
 import BotAssistant, { type BotAssistantHandle } from "./BotAssistant";
 import EnterpriseOrgChart from "./EnterpriseOrgChart";
 import LocalAppsZone from "./LocalAppsZone";
-import PcLinkPanel from "./PcLinkPanel";
 import PcTelemetryHud from "./PcTelemetryHud";
 import ResearchDivision from "./ResearchDivision";
-import OwnerPasscodeCard from "./OwnerPasscodeCard";
 import SummarySheet from "./SummarySheet";
 import ZeroErrorLog from "./ZeroErrorLog";
 import {
@@ -235,27 +233,21 @@ export default function StudioApp() {
   useEffect(() => {
     let alive = true;
     let last = "";
-    async function refreshPc() {
-      try {
-        const status = await fetchPcLinkStatus();
-        if (!alive) return;
-        const stamp = `${status.online ? "online" : "offline"}:${status.pcName || ""}:${status.runningApps.length}`;
-        if (stamp === last) return;
-        last = stamp;
-        recordOps({
-          division: "เชื่อมคอม",
-          action: status.pcName ? `สถานะ ${status.pcName}` : "สถานะคอมพิวเตอร์",
-          result: status.online ? `Online · ${status.runningApps.length} apps` : "Offline",
-        });
-      } catch {
-        if (!alive) return;
-        if (last === "error") return;
-        last = "error";
-        recordOps({ division: "เชื่อมคอม", action: "สถานะคอมพิวเตอร์", result: "Offline" });
-      }
+    async function refreshDevice() {
+      const snapshot = readDeviceSnapshot();
+      const pingMs = snapshot.online ? await measureAppPing() : null;
+      if (!alive) return;
+      const stamp = snapshot.online ? "online" : "offline";
+      if (stamp === last) return;
+      last = stamp;
+      recordOps({
+        division: "แอปในเครื่อง",
+        action: "สถานะเครื่องและเครือข่าย",
+        result: snapshot.online ? `Online · ping ${pingMs ?? "—"}ms` : "Offline",
+      });
     }
-    void refreshPc();
-    const timer = window.setInterval(() => void refreshPc(), 4000);
+    void refreshDevice();
+    const timer = window.setInterval(() => void refreshDevice(), 4000);
     return () => {
       alive = false;
       window.clearInterval(timer);
@@ -1024,7 +1016,7 @@ export default function StudioApp() {
               {t(lang, `ยืนยัน ${waitingGate}`, `Confirm ${waitingGate}`)}
             </button>
           ) : null}
-          <PcLinkBadge lang={lang} />
+          <DeviceBadge lang={lang} />
           <button className="icon-quiet" type="button" onClick={openSettings} aria-label={t(lang, "ตั้งค่า", "Settings")}>
             ⚙
           </button>
@@ -1085,8 +1077,8 @@ export default function StudioApp() {
           aria-pressed={zone === "apps"}
           onClick={() => setZone("apps")}
         >
-          <b>{t(lang, "💻 แผนกแอปและคอมพิวเตอร์", "💻 Workstation")}</b>
-          <span>{t(lang, "แอปในเครื่อง PC Link และสถานะฮาร์ดแวร์", "Local apps, PC Link, and hardware telemetry")}</span>
+          <b>{t(lang, "💻 แผนกแอปในเครื่อง", "💻 Local Apps")}</b>
+          <span>{t(lang, "เปิดแอปในเครื่องและสถานะเครื่องกับเครือข่าย", "Local app launchers and device network status")}</span>
         </button>
         <button
           type="button"
@@ -1095,7 +1087,7 @@ export default function StudioApp() {
           onClick={() => setZone("sheet")}
         >
           <b>{t(lang, "📊 ชีตสรุปเรียลไทม์", "📊 Summary Sheet")}</b>
-          <span>{t(lang, "ตารางสดของทุกแผนก ตัวแทน และคอมพิวเตอร์", "Live sheet of every division, agent, and PC")}</span>
+          <span>{t(lang, "ตารางสดของทุกแผนก ตัวแทน และสถานะเครื่อง", "Live sheet of every division, agent, and device")}</span>
         </button>
       </nav>
 
@@ -1110,7 +1102,7 @@ export default function StudioApp() {
           {t(lang, "ค้นหา", "Search")}
         </button>
         <button type="button" className={zone === "apps" ? "on" : ""} onClick={() => setZone("apps")}>
-          {t(lang, "คอม", "PC")}
+          {t(lang, "แอป", "Apps")}
         </button>
         <button type="button" className={zone === "sheet" ? "on" : ""} onClick={() => setZone("sheet")}>
           {t(lang, "ชีต", "Sheet")}
@@ -1483,7 +1475,6 @@ export default function StudioApp() {
       </main>
 
       <section className={`nova-studio${zone === "nova" ? "" : " is-hidden"}`} aria-label={t(lang, "แผนก AI พูดคุย", "NOVA Companion Division")}>
-        <OwnerPasscodeCard lang={lang} />
         <BotAssistant
           ref={botRef}
           lang={lang}
@@ -1517,7 +1508,6 @@ export default function StudioApp() {
       </section>
 
       <section className={`research-studio${zone === "research" ? "" : " is-hidden"}`} aria-label={t(lang, "แผนก AI ค้นหาข้อมูล", "Deep Search Division")}>
-        <OwnerPasscodeCard lang={lang} />
         <ResearchDivision
           lang={lang}
           settings={settings}
@@ -1532,7 +1522,7 @@ export default function StudioApp() {
         />
       </section>
 
-      <section className={`apps-studio${zone === "apps" ? "" : " is-hidden"}`} aria-label={t(lang, "แผนกแอปและคอมพิวเตอร์", "Workstation Division")}>
+      <section className={`apps-studio${zone === "apps" ? "" : " is-hidden"}`} aria-label={t(lang, "แผนกแอปในเครื่อง", "Local Apps Launcher")}>
         <LocalAppsZone lang={lang} />
       </section>
 
@@ -1583,8 +1573,8 @@ export default function StudioApp() {
             </header>
 
             <section>
-              <h3>{t(lang, "เชื่อมมือถือ", "Phone and PC Link")}</h3>
-              <PcLinkPanel lang={lang} compact />
+              <h3>{t(lang, "สถานะเครื่องและเครือข่าย", "Device and network")}</h3>
+              <PcTelemetryHud lang={lang} />
             </section>
 
             <section>
@@ -2120,29 +2110,22 @@ function SettingsModal({
   );
 }
 
-function PcLinkBadge({ lang }: { lang: Lang }) {
-  const [online, setOnline] = useState(false);
+function DeviceBadge({ lang }: { lang: Lang }) {
+  const [online, setOnline] = useState(true);
   useEffect(() => {
-    let alive = true;
-    async function refresh() {
-      try {
-        const status = await fetchPcLinkStatus();
-        if (alive) setOnline(Boolean(status.online));
-      } catch {
-        if (alive) setOnline(false);
-      }
-    }
-    void refresh();
-    const timer = window.setInterval(() => void refresh(), 2500);
+    const refresh = () => setOnline(navigator.onLine);
+    refresh();
+    window.addEventListener("online", refresh);
+    window.addEventListener("offline", refresh);
     return () => {
-      alive = false;
-      window.clearInterval(timer);
+      window.removeEventListener("online", refresh);
+      window.removeEventListener("offline", refresh);
     };
   }, []);
   return (
-    <span className={`status-pill pc-link-pill ${online ? "on" : ""}`} title={t(lang, "สถานะ NOVA PC Link", "NOVA PC Link status")}>
+    <span className={`status-pill pc-link-pill ${online ? "on" : ""}`} title={t(lang, "สถานะเครือข่ายของเครื่องนี้", "This device network status")}>
       <i />
-      {online ? t(lang, "PC Online", "PC Online") : t(lang, "PC Offline", "PC Offline")}
+      {online ? t(lang, "ออนไลน์", "Online") : t(lang, "ออฟไลน์", "Offline")}
     </span>
   );
 }

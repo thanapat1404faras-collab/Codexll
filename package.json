@@ -7,7 +7,7 @@
     "build": "next build --turbopack && node scripts/migrate.mjs",
     "start": "next start",
     "lint": "eslint",
-    "test": "tsx --test tests/roblox-file.test.ts tests/quota.test.ts tests/watchdog.test.ts tests/reference.test.ts tests/evolution.test.ts tests/blender.test.ts tests/nova-chat.test.ts tests/local-apps.test.ts tests/pc-link.test.ts tests/ui-theme.test.ts tests/enterprise.test.ts tests/summary-sheet.test.ts tests/owner-auth.test.ts"
+    "test": "tsx --test tests/roblox-file.test.ts tests/quota.test.ts tests/watchdog.test.ts tests/reference.test.ts tests/evolution.test.ts tests/blender.test.ts tests/nova-chat.test.ts tests/local-apps.test.ts tests/ui-theme.test.ts tests/enterprise.test.ts tests/summary-sheet.test.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.4",
