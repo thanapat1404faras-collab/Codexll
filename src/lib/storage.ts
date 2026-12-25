@@ -11,12 +11,18 @@ export function loadSettings(): AppSettings {
     if (!raw) return defaultSettings();
     const parsed = JSON.parse(raw) as Partial<AppSettings>;
     const base = defaultSettings();
+    const providerKeys = { ...(parsed.providerKeys ?? {}) };
+    if (parsed.global?.provider && parsed.global.apiKey && !providerKeys[parsed.global.provider]) {
+      providerKeys[parsed.global.provider] = parsed.global.apiKey;
+    }
     return {
       ...base,
       ...parsed,
       global: { ...base.global, ...parsed.global },
       enabled: { ...base.enabled, ...parsed.enabled },
       perAgent: parsed.perAgent ?? {},
+      providerKeys,
+      coopPreset: Boolean(parsed.coopPreset),
     };
   } catch {
     return defaultSettings();

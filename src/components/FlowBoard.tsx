@@ -1,13 +1,14 @@
 "use client";
 
 import { useLayoutEffect, useRef, useState } from "react";
-import { AGENT_META, DEPARTMENTS, t } from "@/lib/catalog";
-import type { AgentId, Lang, NodeStatus } from "@/lib/types";
+import { AGENT_META, DEPARTMENTS, providerBadge, t } from "@/lib/catalog";
+import type { AgentId, Lang, NodeStatus, ProviderId } from "@/lib/types";
 
 type Props = {
   lang: Lang;
   statuses: Record<AgentId, NodeStatus>;
   enabled: Record<AgentId, boolean>;
+  providers: Record<AgentId, ProviderId>;
   selected: AgentId | null;
   onSelect: (id: AgentId) => void;
 };
@@ -30,7 +31,7 @@ const STATUS_EN: Record<NodeStatus, string> = {
   skipped: "Skipped",
 };
 
-export default function FlowBoard({ lang, statuses, enabled, selected, onSelect }: Props) {
+export default function FlowBoard({ lang, statuses, enabled, providers, selected, onSelect }: Props) {
   const board = useRef<HTMLDivElement>(null);
   const nodes = useRef<Partial<Record<AgentId, HTMLButtonElement | null>>>({});
   const [paths, setPaths] = useState<string[]>([]);
@@ -84,7 +85,7 @@ export default function FlowBoard({ lang, statuses, enabled, selected, onSelect 
       ro.disconnect();
       window.removeEventListener("resize", draw);
     };
-  }, [statuses, enabled, selected]);
+  }, [statuses, enabled, selected, providers]);
 
   return (
     <div className="flow-board" ref={board}>
@@ -113,6 +114,7 @@ export default function FlowBoard({ lang, statuses, enabled, selected, onSelect 
                   type="button"
                 >
                   <strong>{lang === "th" ? AGENT_META[id].titleTh : AGENT_META[id].titleEn}</strong>
+                  <span className={`node-badge badge-${providers[id]}`}>{providerBadge(providers[id])}</span>
                   <em>{roleLines(id, lang)}</em>
                   <small>{lang === "th" ? STATUS_TH[status] : STATUS_EN[status]}</small>
                 </button>

@@ -10,8 +10,10 @@ A dark, Thai-first multi-agent dashboard that reads an uploaded Roblox map, exte
 - Quality gates G0 / G1 / G2 and live node states
 - Prompt console with Thai quick-start templates
 - Named Bot assistant with text chat, wake-word, push-to-talk, microphone selector, and a live mic meter
+- Clear Thai neural Bot voices (Premwadee, Niwat, Achara) with speed control and a test-voice button
 - Token-saving modes: Eco / Balanced / Quality, compact JSON handoffs, cache, budget cap, per-agent toggles
-- Providers: OpenAI/Codex, Gemini, Groq, OpenRouter, Hugging Face, Ollama/custom, plus optional Meshy/Tripo
+- Providers: Grok (xAI), OpenAI/Codex, Gemini, Groq, OpenRouter, Hugging Face, Ollama/custom, plus optional Meshy/Tripo
+- One-click **Grok + Codex Co-op**: Grok plans, designs, and talks as NOVA; Codex writes and audits Luau
 - Demo mode runs the full pipeline with real Luau, a 3D preview, and a real `.rbxmx` file when no API key is set
 - API keys stay in browser `localStorage` and are proxied by `/api/ai` (never stored on the server)
 

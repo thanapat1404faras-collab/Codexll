@@ -18,6 +18,7 @@ export type TokenMode = "eco" | "balanced" | "quality";
 
 export type ProviderId =
   | "openai"
+  | "grok"
   | "gemini"
   | "groq"
   | "openrouter"
@@ -143,6 +144,8 @@ export type AppSettings = {
   demoForced: boolean;
   global: ProviderConfig;
   perAgent: Partial<Record<AgentId, ProviderConfig>>;
+  providerKeys: Partial<Record<ProviderId, string>>;
+  coopPreset: boolean;
   enabled: Record<AgentId, boolean>;
   meshyKey: string;
   tripoKey: string;

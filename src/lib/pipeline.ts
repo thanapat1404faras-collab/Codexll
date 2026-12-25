@@ -1,5 +1,5 @@
 import { auditBundle } from "./audit";
-import { AGENT_META, routeModel, SYSTEM_PROMPTS } from "./catalog";
+import { AGENT_META, keyForProvider, routeModel, SYSTEM_PROMPTS } from "./catalog";
 import { buildScripts, commandBarInstaller, modelBuilderScript, vfxSource } from "./luau";
 import { buildMap, detectTheme, themeSlug, themeTitle } from "./maps";
 import { buildRbxmx } from "./rbxmx";
@@ -17,10 +17,11 @@ import type {
 export function resolveProvider(settings: AppSettings, agent: AgentId): ProviderConfig {
   const override = settings.perAgent[agent];
   const base = override ?? settings.global;
+  const apiKey = base.apiKey.trim() || keyForProvider(settings, base.provider);
   const hasKey =
     base.provider === "demo" ||
     base.provider === "custom" ||
-    Boolean(base.apiKey.trim());
+    Boolean(apiKey);
   const useDemo =
     settings.demoForced ||
     base.provider === "demo" ||
@@ -32,16 +33,22 @@ export function resolveProvider(settings: AppSettings, agent: AgentId): Provider
     base.model && base.model !== "custom"
       ? base.model
       : routeModel(agent, settings.tokenMode, base.provider);
-  return { ...base, model };
+  return { ...base, apiKey, model };
 }
 
 export function anyLiveProvider(settings: AppSettings): boolean {
   if (settings.demoForced) return false;
-  if (settings.global.provider !== "demo" && (settings.global.apiKey || settings.global.provider === "custom")) {
+  if (
+    settings.global.provider !== "demo" &&
+    (settings.global.apiKey || keyForProvider(settings, settings.global.provider) || settings.global.provider === "custom")
+  ) {
     return true;
   }
   return Object.values(settings.perAgent).some(
-    (cfg) => cfg && cfg.provider !== "demo" && (cfg.apiKey || cfg.provider === "custom"),
+    (cfg) =>
+      cfg &&
+      cfg.provider !== "demo" &&
+      (cfg.apiKey || keyForProvider(settings, cfg.provider) || cfg.provider === "custom"),
   );
 }
 
@@ -239,5 +246,7 @@ export function summarizeLive(agent: AgentId, json: Record<string, unknown>, lan
 }
 
 export function providerLabel(id: ProviderId) {
+  if (id === "grok") return "Grok";
+  if (id === "openai") return "Codex";
   return id;
 }

@@ -2,12 +2,17 @@ import type { Lang } from "./types";
 
 export const BOT_KEY = "roblox-ai-studio-flow:bot";
 
+export type BotVoiceId = "premwadee" | "niwat" | "achara" | "browser";
+export type BotSpeed = 0.9 | 1 | 1.1;
+
 export type BotPrefs = {
   name: string;
   muted: boolean;
   wakeMode: boolean;
   speechLang: "th-TH" | "en-US";
   deviceId: string;
+  voice: BotVoiceId;
+  speed: BotSpeed;
 };
 
 export function defaultBotPrefs(): BotPrefs {
@@ -17,6 +22,8 @@ export function defaultBotPrefs(): BotPrefs {
     wakeMode: false,
     speechLang: "th-TH",
     deviceId: "",
+    voice: "premwadee",
+    speed: 1,
   };
 }
 
@@ -25,7 +32,10 @@ export function loadBotPrefs(): BotPrefs {
   try {
     const raw = localStorage.getItem(BOT_KEY);
     if (!raw) return defaultBotPrefs();
-    return { ...defaultBotPrefs(), ...(JSON.parse(raw) as Partial<BotPrefs>) };
+    const parsed = { ...defaultBotPrefs(), ...(JSON.parse(raw) as Partial<BotPrefs>) };
+    if (!["premwadee", "niwat", "achara", "browser"].includes(parsed.voice)) parsed.voice = "premwadee";
+    if (parsed.speed !== 0.9 && parsed.speed !== 1.1) parsed.speed = 1;
+    return parsed;
   } catch {
     return defaultBotPrefs();
   }

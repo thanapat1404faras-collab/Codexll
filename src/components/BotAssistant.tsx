@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Mic, MicOff, RefreshCw, Volume2, VolumeX } from "lucide-react";
-import { t } from "@/lib/catalog";
+import { configuredProvider, providerBadge, t } from "@/lib/catalog";
 import { callModel } from "@/lib/clientAi";
 import { resolveProvider } from "@/lib/pipeline";
 import {
@@ -16,7 +16,10 @@ import {
   saveBotPrefs,
   stripMapPrompt,
   type BotPrefs,
+  type BotSpeed,
+  type BotVoiceId,
 } from "@/lib/botVoice";
+import { cleanSpeechText } from "@/lib/ttsText";
 import type { AppSettings, Lang } from "@/lib/types";
 
 type ChatLine = { id: string; role: "user" | "bot"; text: string };
@@ -49,6 +52,8 @@ export default function BotAssistant({ lang, settings, botName, mapSummary, onBo
     wakeMode: false,
     speechLang: "th-TH",
     deviceId: "",
+    voice: "premwadee",
+    speed: 1,
   });
   const [ready, setReady] = useState(false);
   const [canSpeak, setCanSpeak] = useState(true);
@@ -68,6 +73,9 @@ export default function BotAssistant({ lang, settings, botName, mapSummary, onBo
   const audioRef = useRef<AudioContext | null>(null);
   const rafRef = useRef(0);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const voiceAudioRef = useRef<HTMLAudioElement | null>(null);
+  const audioUrlRef = useRef("");
+  const speakGen = useRef(0);
 
   prefsRef.current = prefs;
   nameRef.current = botName;
@@ -122,7 +130,10 @@ export default function BotAssistant({ lang, settings, botName, mapSummary, onBo
   }, [botName]);
 
   useEffect(() => {
-    return () => stopMeter();
+    return () => {
+      stopMeter();
+      stopPlayback();
+    };
   }, []);
 
   useEffect(() => {
@@ -364,7 +375,22 @@ export default function BotAssistant({ lang, settings, botName, mapSummary, onBo
     );
   }
 
-  function speak(text: string, speechLang: string) {
+  function stopPlayback() {
+    speakGen.current += 1;
+    window.speechSynthesis?.cancel();
+    const audio = voiceAudioRef.current;
+    if (audio) {
+      audio.pause();
+      audio.removeAttribute("src");
+      audio.load();
+    }
+    if (audioUrlRef.current) {
+      URL.revokeObjectURL(audioUrlRef.current);
+      audioUrlRef.current = "";
+    }
+  }
+
+  function speakBrowser(text: string, speechLang: string) {
     return new Promise<void>((resolve) => {
       if (!window.speechSynthesis) {
         resolve();
@@ -373,12 +399,92 @@ export default function BotAssistant({ lang, settings, botName, mapSummary, onBo
       window.speechSynthesis.cancel();
       const utter = new SpeechSynthesisUtterance(text);
       utter.lang = speechLang;
-      const voice = window.speechSynthesis.getVoices().find((item) => item.lang.toLowerCase().startsWith(speechLang.slice(0, 2).toLowerCase()));
-      if (voice) utter.voice = voice;
+      utter.rate = prefsRef.current.speed;
+      const voices = window.speechSynthesis.getVoices();
+      const preferred = voices.find((item) => item.lang.toLowerCase() === speechLang.toLowerCase())
+        || voices.find((item) => item.lang.toLowerCase().startsWith(speechLang.slice(0, 2).toLowerCase()));
+      if (preferred) utter.voice = preferred;
       utter.onend = () => resolve();
       utter.onerror = () => resolve();
       window.speechSynthesis.speak(utter);
     });
+  }
+
+  function playBlob(blob: Blob, gen: number) {
+    return new Promise<void>((resolve, reject) => {
+      if (gen !== speakGen.current) {
+        resolve();
+        return;
+      }
+      const audio = voiceAudioRef.current ?? new Audio();
+      voiceAudioRef.current = audio;
+      if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
+      const url = URL.createObjectURL(blob);
+      audioUrlRef.current = url;
+      audio.src = url;
+      const timer = window.setTimeout(() => {
+        audio.pause();
+        resolve();
+      }, 20000);
+      audio.onended = () => {
+        window.clearTimeout(timer);
+        resolve();
+      };
+      audio.onerror = () => {
+        window.clearTimeout(timer);
+        reject(new Error("audio_play_failed"));
+      };
+      void audio.play().catch((err) => {
+        window.clearTimeout(timer);
+        reject(err);
+      });
+    });
+  }
+
+  async function speak(text: string, speechLang: string) {
+    const spoken = cleanSpeechText(text);
+    if (!spoken) return;
+    stopPlayback();
+    const gen = speakGen.current;
+    if (prefsRef.current.voice === "browser") {
+      await speakBrowser(spoken, speechLang);
+      return;
+    }
+    try {
+      const response = await fetch("/api/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: spoken,
+          voice: prefsRef.current.voice,
+          speed: prefsRef.current.speed,
+          lang: speechLang,
+        }),
+      });
+      if (!response.ok) throw new Error("tts_http");
+      const blob = await response.blob();
+      if (gen !== speakGen.current) return;
+      await playBlob(blob, gen);
+    } catch {
+      if (gen !== speakGen.current) return;
+      await speakBrowser(spoken, speechLang);
+    }
+  }
+
+  async function testVoice() {
+    if (prefsRef.current.muted) {
+      setStatus(t(lang, "เปิดเสียงก่อน แล้วค่อยกดทดสอบเสียง", "Turn voice on before testing."));
+      return;
+    }
+    const phrase =
+      prefsRef.current.speechLang === "en-US"
+        ? `Hello, I am ${botName}, your Roblox Studio map assistant. I am ready to help.`
+        : `สวัสดีครับ ผมคือ ${botName} ผู้ช่วยสร้างแมพ Roblox Studio ของคุณ พร้อมช่วยงานแล้วครับ`;
+    setMood("speaking");
+    setStatus(t(lang, "กำลังเล่นเสียงทดสอบ", "Playing the test voice"));
+    await speak(phrase, prefsRef.current.speechLang);
+    setMood(prefsRef.current.wakeMode ? "listening" : "idle");
+    setStatus(t(lang, "ทดสอบเสียงเสร็จแล้ว", "Voice test finished"));
   }
 
   function chime() {
@@ -407,6 +513,9 @@ export default function BotAssistant({ lang, settings, botName, mapSummary, onBo
         <div>
           <strong>{t(lang, "คุยกับ Bot", "Talk with the Bot")}</strong>
           <p className="muted">{t(lang, `เรียกชื่อ “${botName}” แล้วพูดคำสั่งได้เลย`, `Say “${botName}”, then speak a command.`)}</p>
+          <span className={`node-badge badge-${configuredProvider(settings, "director")}`}>
+            {providerBadge(configuredProvider(settings, "director"))}
+          </span>
         </div>
       </div>
 
@@ -462,10 +571,47 @@ export default function BotAssistant({ lang, settings, botName, mapSummary, onBo
         <button type="button" onClick={() => updatePrefs({ speechLang: prefs.speechLang === "th-TH" ? "en-US" : "th-TH" })}>
           {prefs.speechLang === "th-TH" ? "TH" : "EN"}
         </button>
-        <button type="button" onClick={() => updatePrefs({ muted: !prefs.muted })} title={t(lang, "ปิดหรือเปิดเสียงพูดของ Bot", "Mute or unmute the Bot voice")}>
+        <button
+          type="button"
+          onClick={() => {
+            if (!prefs.muted) stopPlayback();
+            updatePrefs({ muted: !prefs.muted });
+          }}
+          title={t(lang, "ปิดหรือเปิดเสียงพูดของ Bot", "Mute or unmute the Bot voice")}
+        >
           {prefs.muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
           {prefs.muted ? t(lang, "ปิดเสียง", "Muted") : t(lang, "เปิดเสียง", "Voice on")}
         </button>
+      </div>
+
+      <div className="voice-box">
+        <label>
+          {t(lang, "เลือกเสียง Bot", "Bot voice")}
+          <select
+            value={prefs.voice}
+            onChange={(e) => updatePrefs({ voice: e.target.value as BotVoiceId })}
+          >
+            <option value="premwadee">{t(lang, "พรีมวดี (หญิง ไทยชัด)", "Premwadee (female, clear Thai)")}</option>
+            <option value="niwat">{t(lang, "นิวัฒน์ (ชาย ไทยชัด)", "Niwat (male, clear Thai)")}</option>
+            <option value="achara">{t(lang, "อัจฉรา (หญิง ฟังง่าย)", "Achara (female, easy to hear)")}</option>
+            <option value="browser">{t(lang, "เสียงในเครื่อง (Browser)", "Device voice (Browser)")}</option>
+          </select>
+        </label>
+        <label>
+          {t(lang, "ความเร็วการพูด", "Speaking speed")}
+          <select
+            value={String(prefs.speed)}
+            onChange={(e) => updatePrefs({ speed: Number(e.target.value) as BotSpeed })}
+          >
+            <option value="0.9">{t(lang, "ช้าลง (0.9x)", "Slower (0.9x)")}</option>
+            <option value="1">{t(lang, "ปกติ (1.0x)", "Normal (1.0x)")}</option>
+            <option value="1.1">{t(lang, "เร็วขึ้น (1.1x)", "Faster (1.1x)")}</option>
+          </select>
+        </label>
+        <button type="button" onClick={() => void testVoice()}>
+          {t(lang, "ทดสอบเสียง", "Test voice")}
+        </button>
+        {status ? <p className="bot-status">{status}</p> : null}
       </div>
 
       <div className="mic-box">

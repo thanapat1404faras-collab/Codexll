@@ -29,10 +29,15 @@ import {
   PROVIDERS,
   SYSTEM_PROMPTS,
   TEMPLATES,
+  applyGrokCodexCoop,
+  configuredProvider,
   defaultSettings,
   isFreeProvider,
+  keyForProvider,
+  providerBadge,
   routeModel,
   t,
+  withProviderKey,
 } from "@/lib/catalog";
 import { call3d, callModel } from "@/lib/clientAi";
 import {
@@ -183,7 +188,15 @@ export default function StudioApp() {
   }
 
   function updateSettings(patch: Partial<AppSettings>) {
-    setSettings((prev) => ({ ...prev, ...patch }));
+    setSettings((prev) => {
+      const next = { ...prev, ...patch };
+      if (next.coopPreset && patch.tokenMode) return applyGrokCodexCoop(next);
+      return next;
+    });
+  }
+
+  function applyCoopPreset() {
+    setSettings((prev) => applyGrokCodexCoop(prev));
   }
 
   async function waitIfPaused() {
@@ -544,9 +557,16 @@ export default function StudioApp() {
     : artifacts
       ? t(lang, "เสร็จแล้ว", "Finished")
       : t(lang, "พร้อมรับคำสั่ง", "Ready for a prompt");
-  const providerChip = live
-    ? `${settings.global.provider} · ${settings.global.model}`
-    : t(lang, "โหมดจำลอง (ฟรี)", "Simulation (free)");
+  const nodeProviders = Object.fromEntries(
+    AGENT_ORDER.map((id) => [id, configuredProvider(settings, id)]),
+  ) as Record<AgentId, ProviderId>;
+  const providerChip = settings.coopPreset
+    ? live
+      ? t(lang, "Grok + Codex Co-op", "Grok + Codex Co-op")
+      : t(lang, "Grok + Codex Co-op · ใส่คีย์เพื่อใช้ AI จริง", "Grok + Codex Co-op · add keys for live AI")
+    : live
+      ? `${providerBadge(settings.global.provider)} · ${settings.global.model}`
+      : t(lang, "โหมดจำลอง (ฟรี)", "Simulation (free)");
   const tokenChip =
     settings.tokenMode === "eco"
       ? t(lang, "โหมดประหยัด Token: สูงสุด", "Token saver: Eco")
@@ -802,6 +822,16 @@ export default function StudioApp() {
               <strong>{t(lang, "โหมดประหยัด Token", "Token saver")}</strong>
               <button className="pill" type="button" onClick={openSettings}>{providerChip}</button>
             </div>
+            <button className={settings.coopPreset ? "coop-btn active" : "coop-btn"} type="button" onClick={applyCoopPreset}>
+              {t(lang, "Grok + Codex Co-op", "Grok + Codex Co-op")}
+            </button>
+            <p className="muted coop-note">
+              {t(
+                lang,
+                "Grok วางแผน ออกแบบแมพ โมเดล แสง และตอบในฐานะ NOVA · Codex เขียนและตรวจโค้ด Luau",
+                "Grok plans, designs the map, models, lighting, and speaks as NOVA. Codex writes and audits Luau.",
+              )}
+            </p>
             <div className="top-pills">
               {(["eco", "balanced", "quality"] as TokenMode[]).map((mode) => (
                 <button
@@ -901,6 +931,7 @@ export default function StudioApp() {
             lang={lang}
             statuses={statuses}
             enabled={settings.enabled}
+            providers={nodeProviders}
             selected={selected}
             onSelect={setSelected}
           />
@@ -918,7 +949,7 @@ export default function StudioApp() {
               <div className="inspect">
                 <strong>{lang === "th" ? selectedMeta.titleTh : selectedMeta.titleEn}</strong>
                 <p>{lang === "th" ? selectedMeta.roleTh : selectedMeta.roleEn}</p>
-                <p className="muted">{selectedCfg.provider} · {selectedCfg.model}</p>
+                <p className="muted">{providerBadge(configuredProvider(settings, selected))} · {selectedCfg.model}</p>
               </div>
             ) : null}
             <div className="reports">
@@ -929,7 +960,7 @@ export default function StudioApp() {
                   <article key={r.id}>
                     <header>
                       <b>{lang === "th" ? AGENT_META[r.id].titleTh : AGENT_META[r.id].titleEn}</b>
-                      <small>{r.provider} · {r.tokensIn + r.tokensOut} tok{r.cached ? " · cache" : ""}</small>
+                      <small>{providerBadge(r.provider)} · {r.tokensIn + r.tokensOut} tok{r.cached ? " · cache" : ""}</small>
                     </header>
                     <p>{r.summary}</p>
                   </article>
@@ -1166,7 +1197,7 @@ export default function StudioApp() {
               <li><b>{t(lang, "ดาวน์โหลดไฟล์แมพที่อัปเดตแล้ว", "Download updated map")}</b> {t(lang, "กดปุ่มเขียว แล้วเปิดไฟล์ใน Roblox Studio ได้ทันที", "Click the green button, then open the file in Roblox Studio.")}</li>
               <li><b>{t(lang, "โหมดประหยัด Token", "Token saver")}</b> {t(lang, "เลือกว่าจะใช้ AI น้อย กลาง หรือละเอียด", "Choose low, medium, or detailed AI usage.")}</li>
               <li><b>{t(lang, "โหมดจำลอง / AI จริง", "Simulation / real AI")}</b> {t(lang, "ถ้ายังไม่ใส่คีย์ จะใช้โหมดจำลองฟรี ถ้าใส่คีย์แล้วจะเรียก AI จริง", "Without a key the app uses free simulation. With a key it calls a real AI.")}</li>
-              <li><b>{t(lang, "ตั้งค่า AI", "AI settings")}</b> {t(lang, "เลือกผู้ให้บริการ เช่น Gemini, Groq หรือ Codex และใส่คีย์", "Choose a provider such as Gemini, Groq, or Codex and add a key.")}</li>
+              <li><b>{t(lang, "ตั้งค่า AI", "AI settings")}</b> {t(lang, "เลือก Grok, Codex หรือผู้ให้บริการอื่น แล้วใส่คีย์ หรือกด Grok + Codex Co-op", "Choose Grok, Codex, or another provider and add a key, or tap Grok + Codex Co-op.")}</li>
               <li><b>{t(lang, "เชื่อมแบบ Live Bridge (ขั้นสูง)", "Live Bridge (advanced)")}</b> {t(lang, "ทางเลือกเสริม ใช้ปลั๊กอินและสะพานบนเครื่อง ถ้าไม่ต้องการอัปโหลดไฟล์", "Optional: use the plugin and local bridge if you do not want to upload a file.")}</li>
               <li><b>{t(lang, "แผนผังทีม AI", "AI team map")}</b> {t(lang, "แต่ละกล่องคือหน้าที่หนึ่งอย่าง กดเพื่อดูรายละเอียด", "Each box is one job. Click it to see details.")}</li>
             </ul>
@@ -1219,9 +1250,14 @@ function SettingsModal({
   const lang = settings.lang;
   const [draft, setDraft] = useState(settings);
   const provider = PROVIDERS.find((p) => p.id === draft.global.provider) ?? PROVIDERS[0];
+  const grokKey = keyForProvider(draft, "grok");
+  const openaiKey = keyForProvider(draft, "openai");
 
   function setGlobal(patch: Partial<ProviderConfig>) {
-    setDraft({ ...draft, global: { ...draft.global, ...patch } });
+    const nextGlobal = { ...draft.global, ...patch };
+    const providerKeys = { ...draft.providerKeys };
+    if (typeof patch.apiKey === "string") providerKeys[nextGlobal.provider] = patch.apiKey;
+    setDraft({ ...draft, global: nextGlobal, providerKeys, coopPreset: patch.provider ? false : draft.coopPreset });
   }
 
   return (
@@ -1238,6 +1274,42 @@ function SettingsModal({
             "Keys stay in this browser's localStorage and are proxied by the app to avoid CORS. They are never stored on the server.",
           )}
         </p>
+        <div className="coop-panel">
+          <button
+            className={draft.coopPreset ? "coop-btn active" : "coop-btn"}
+            type="button"
+            onClick={() => setDraft(applyGrokCodexCoop(draft))}
+          >
+            {t(lang, "Grok + Codex Co-op", "Grok + Codex Co-op")}
+          </button>
+          <p className="muted">
+            {t(
+              lang,
+              "Grok รับ Director, Designer, Architect, 3D, VFX และคำตอบของ NOVA · Codex รับ Luau Scripter และ QA",
+              "Grok handles Director, Designer, Architect, 3D, VFX, and NOVA replies. Codex handles the Luau Scripter and QA.",
+            )}
+          </p>
+          <div className="modal-grid">
+            <label>
+              {t(lang, "คีย์ Grok (xAI)", "Grok (xAI) API key")}
+              <input
+                type="password"
+                value={grokKey}
+                placeholder="xai-..."
+                onChange={(e) => setDraft(withProviderKey(draft, "grok", e.target.value))}
+              />
+            </label>
+            <label>
+              {t(lang, "คีย์ Codex (OpenAI)", "Codex (OpenAI) API key")}
+              <input
+                type="password"
+                value={openaiKey}
+                placeholder="sk-..."
+                onChange={(e) => setDraft(withProviderKey(draft, "openai", e.target.value))}
+              />
+            </label>
+          </div>
+        </div>
         <label>
           {t(lang, "ผู้ให้บริการหลัก", "Global provider")}
           <select
@@ -1245,7 +1317,13 @@ function SettingsModal({
             onChange={(e) => {
               const id = e.target.value as ProviderId;
               const meta = PROVIDERS.find((p) => p.id === id);
-              setGlobal({ provider: id, model: meta?.models[0] || "custom" });
+              const savedKey = draft.providerKeys[id] || (draft.global.provider === id ? draft.global.apiKey : "");
+              setDraft({
+                ...draft,
+                coopPreset: false,
+                providerKeys: { ...draft.providerKeys, [draft.global.provider]: draft.global.apiKey },
+                global: { ...draft.global, provider: id, model: meta?.models[0] || "custom", apiKey: savedKey },
+              });
             }}
           >
             {PROVIDERS.map((p) => (
@@ -1342,11 +1420,11 @@ function SettingsModal({
                       next[id] = {
                         provider: pid,
                         model: routeModel(id, draft.tokenMode, pid),
-                        apiKey: draft.global.apiKey,
+                        apiKey: keyForProvider(draft, pid) || draft.global.apiKey,
                         baseUrl: draft.global.baseUrl,
                       };
                     }
-                    setDraft({ ...draft, perAgent: next });
+                    setDraft({ ...draft, perAgent: next, coopPreset: false });
                   }}
                 >
                   <option value="inherit">{t(lang, "ใช้ค่าหลัก + จัดเส้นทางอัตโนมัติ", "Inherit + smart routing")}</option>

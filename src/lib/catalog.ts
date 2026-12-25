@@ -3,9 +3,13 @@ import type {
   AppSettings,
   DepartmentId,
   Lang,
+  ProviderConfig,
   ProviderId,
   TokenMode,
 } from "./types";
+
+export const GROK_COOP_AGENTS: AgentId[] = ["director", "designer", "architect", "modeler", "vfx"];
+export const CODEX_COOP_AGENTS: AgentId[] = ["scripter", "qa"];
 
 export const AGENT_ORDER: AgentId[] = [
   "director",
@@ -158,6 +162,13 @@ export const PROVIDERS: {
     keyHint: "sk-...",
   },
   {
+    id: "grok",
+    name: "Grok (xAI)",
+    free: false,
+    models: ["grok-3-mini", "grok-3", "grok-4.7"],
+    keyHint: "xai-...",
+  },
+  {
     id: "gemini",
     name: "Google Gemini (Free Tier)",
     free: true,
@@ -268,6 +279,8 @@ export function defaultSettings(): AppSettings {
       baseUrl: "http://127.0.0.1:11434/v1",
     },
     perAgent: {},
+    providerKeys: {},
+    coopPreset: false,
     enabled,
     meshyKey: "",
     tripoKey: "",
@@ -286,6 +299,11 @@ export function routeModel(
     if (mode === "quality") return heavy ? "codex-mini-latest" : "gpt-4o-mini";
     if (mode === "balanced") return heavy ? "gpt-4o-mini" : "gpt-4o-mini";
     return "gpt-4o-mini";
+  }
+  if (provider === "grok") {
+    if (mode === "quality") return "grok-3";
+    if (mode === "balanced") return heavy ? "grok-3" : "grok-3-mini";
+    return "grok-3-mini";
   }
   if (provider === "gemini") {
     return mode === "eco" ? "gemini-2.0-flash" : "gemini-2.5-flash";
@@ -311,4 +329,81 @@ export function t(lang: Lang, th: string, en: string) {
 
 export function isFreeProvider(id: ProviderId) {
   return PROVIDERS.find((p) => p.id === id)?.free ?? true;
+}
+
+export function keyForProvider(settings: AppSettings, provider: ProviderId) {
+  const stored = settings.providerKeys?.[provider]?.trim() || "";
+  if (stored) return stored;
+  if (settings.global.provider === provider) return settings.global.apiKey.trim();
+  return "";
+}
+
+export function withProviderKey(settings: AppSettings, provider: ProviderId, apiKey: string): AppSettings {
+  const providerKeys = { ...settings.providerKeys, [provider]: apiKey };
+  const global =
+    settings.global.provider === provider ? { ...settings.global, apiKey } : settings.global;
+  const perAgent = { ...settings.perAgent };
+  for (const id of Object.keys(perAgent) as AgentId[]) {
+    const cfg = perAgent[id];
+    if (cfg?.provider === provider) perAgent[id] = { ...cfg, apiKey };
+  }
+  return { ...settings, providerKeys, global, perAgent };
+}
+
+export function applyGrokCodexCoop(settings: AppSettings): AppSettings {
+  const grokKey = keyForProvider(settings, "grok");
+  const openaiKey = keyForProvider(settings, "openai");
+  const grokModel = routeModel("director", settings.tokenMode, "grok");
+  const perAgent: Partial<Record<AgentId, ProviderConfig>> = { ...settings.perAgent };
+  for (const id of GROK_COOP_AGENTS) {
+    perAgent[id] = {
+      provider: "grok",
+      model: routeModel(id, settings.tokenMode, "grok"),
+      apiKey: grokKey,
+      baseUrl: "",
+    };
+  }
+  for (const id of CODEX_COOP_AGENTS) {
+    perAgent[id] = {
+      provider: "openai",
+      model: id === "scripter" ? "codex-mini-latest" : routeModel(id, settings.tokenMode, "openai"),
+      apiKey: openaiKey,
+      baseUrl: "",
+    };
+  }
+  perAgent.packager = {
+    provider: "grok",
+    model: grokModel,
+    apiKey: grokKey,
+    baseUrl: "",
+  };
+  return {
+    ...settings,
+    demoForced: false,
+    coopPreset: true,
+    providerKeys: { ...settings.providerKeys, grok: grokKey, openai: openaiKey },
+    global: {
+      provider: "grok",
+      model: grokModel,
+      apiKey: grokKey,
+      baseUrl: settings.global.baseUrl,
+    },
+    perAgent,
+  };
+}
+
+export function configuredProvider(settings: AppSettings, agent: AgentId): ProviderId {
+  return (settings.perAgent[agent] ?? settings.global).provider;
+}
+
+export function providerBadge(id: ProviderId) {
+  if (id === "grok") return "Grok";
+  if (id === "openai") return "Codex";
+  if (id === "demo") return "Demo";
+  if (id === "gemini") return "Gemini";
+  if (id === "groq") return "Groq";
+  if (id === "openrouter") return "OpenRouter";
+  if (id === "huggingface") return "Hugging Face";
+  if (id === "custom") return "Custom";
+  return id;
 }

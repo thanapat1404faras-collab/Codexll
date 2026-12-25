@@ -40,6 +40,7 @@ export function estimateCost(
 ): number {
   if (free || provider === "demo" || provider === "custom") return 0;
   if (provider === "openai") return Number(((tokens / 1_000_000) * 0.4).toFixed(4));
+  if (provider === "grok") return Number(((tokens / 1_000_000) * 0.3).toFixed(4));
   return 0;
 }
 

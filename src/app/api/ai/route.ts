@@ -5,6 +5,7 @@ export const runtime = "nodejs";
 
 const ALLOWED: Record<string, string> = {
   openai: "https://api.openai.com/v1/chat/completions",
+  grok: "https://api.x.ai/v1/chat/completions",
   groq: "https://api.groq.com/openai/v1/chat/completions",
   openrouter: "https://openrouter.ai/api/v1/chat/completions",
   gemini: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
@@ -129,7 +130,10 @@ function clamp(n: number, min: number, max: number) {
 }
 
 function sanitize(text: string) {
-  return text.replace(/sk-[a-zA-Z0-9_-]+/g, "[redacted]").replace(/Bearer\s+\S+/gi, "Bearer [redacted]");
+  return text
+    .replace(/sk-[a-zA-Z0-9_-]+/g, "[redacted]")
+    .replace(/xai-[a-zA-Z0-9_-]+/g, "[redacted]")
+    .replace(/Bearer\s+\S+/gi, "Bearer [redacted]");
 }
 
 async function resolveTarget(provider: string, baseUrl?: string) {
