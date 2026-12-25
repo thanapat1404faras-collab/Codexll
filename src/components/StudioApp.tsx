@@ -1605,6 +1605,7 @@ function SettingsModal({
   const provider = PROVIDERS.find((p) => p.id === draft.global.provider) ?? PROVIDERS[0];
   const grokKey = keyForProvider(draft, "grok");
   const openaiKey = keyForProvider(draft, "openai");
+  const geminiKey = keyForProvider(draft, "gemini");
 
   function setGlobal(patch: Partial<ProviderConfig>) {
     const nextGlobal = { ...draft.global, ...patch };
@@ -1685,7 +1686,49 @@ function SettingsModal({
                 onChange={(e) => setDraft(withProviderKey(draft, "openai", e.target.value))}
               />
             </label>
+            <label>
+              {t(lang, "คีย์ Google Gemini", "Google Gemini API key")}
+              <input
+                type="password"
+                value={geminiKey}
+                placeholder="AIza..."
+                onChange={(e) => setDraft(withProviderKey(draft, "gemini", e.target.value))}
+              />
+            </label>
+            <label>
+              {t(lang, "คีย์ Google Custom Search", "Google Custom Search API key")}
+              <input
+                type="password"
+                value={draft.googleCseKey || ""}
+                placeholder="AIza..."
+                onChange={(e) => setDraft({ ...draft, googleCseKey: e.target.value })}
+              />
+            </label>
+            <label>
+              {t(lang, "รหัสเสิร์ชเอนจิน Google CSE", "Google CSE engine ID")}
+              <input
+                value={draft.googleCseCx || ""}
+                placeholder="cx..."
+                onChange={(e) => setDraft({ ...draft, googleCseCx: e.target.value })}
+              />
+            </label>
+            <label>
+              {t(lang, "คีย์ Serper", "Serper API key")}
+              <input
+                type="password"
+                value={draft.serperKey || ""}
+                placeholder="serper..."
+                onChange={(e) => setDraft({ ...draft, serperKey: e.target.value })}
+              />
+            </label>
           </div>
+          <p className="muted">
+            {t(
+              lang,
+              "NOVA ใช้คีย์ GEMINI_API_KEY, OPENAI_API_KEY และ XAI_API_KEY ได้ทั้งจากช่องนี้และจากเซิร์ฟเวอร์ ถ้ามี GOOGLE_CSE_API_KEY, GOOGLE_CSE_CX หรือ SERPER_API_KEY จะใช้ค้น Google แบบลึกเพิ่ม ถ้ายังไม่มีคีย์ จะใช้สมองสำรองพร้อมผลค้นเว็บสด",
+              "NOVA can use GEMINI_API_KEY, OPENAI_API_KEY, and XAI_API_KEY from these fields or the server. GOOGLE_CSE_API_KEY, GOOGLE_CSE_CX, and SERPER_API_KEY unlock deeper Google search. Without a key, the fallback brain still uses live web findings.",
+            )}
+          </p>
         </div>
         <label>
           {t(lang, "ผู้ให้บริการหลัก", "Global provider")}

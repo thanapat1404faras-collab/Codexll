@@ -863,6 +863,42 @@ img, canvas, svg { max-width: 100%; }
   font-size: 12px;
 }
 
+.nova-brain-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 16px 0;
+}
+
+.nova-sources {
+  margin: 10px 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.nova-source-chip {
+  display: inline-flex;
+  max-width: 100%;
+  padding: 4px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--accent);
+  text-decoration: none;
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.nova-source-chip.google {
+  color: var(--text);
+}
+
+.nova-brain-used {
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
 .nova-thread {
   flex: 1;
   min-height: 0;

@@ -5,11 +5,15 @@ export const BOT_KEY = "roblox-ai-studio-flow:bot";
 export type BotVoiceId = "premwadee" | "niwat" | "achara" | "browser";
 export type BotSpeed = 0.9 | 1 | 1.1;
 
+export type NovaBrainMode = "fusion" | "google" | "gpt" | "grok";
+
 export type BotPrefs = {
   name: string;
   muted: boolean;
   wakeMode: boolean;
   liveVoice: boolean;
+  liveSearch: boolean;
+  brainMode: NovaBrainMode;
   speechLang: "th-TH" | "en-US";
   deviceId: string;
   voice: BotVoiceId;
@@ -22,6 +26,8 @@ export function defaultBotPrefs(): BotPrefs {
     muted: false,
     wakeMode: false,
     liveVoice: false,
+    liveSearch: true,
+    brainMode: "fusion",
     speechLang: "th-TH",
     deviceId: "",
     voice: "premwadee",
@@ -37,6 +43,8 @@ export function loadBotPrefs(): BotPrefs {
     const parsed = { ...defaultBotPrefs(), ...(JSON.parse(raw) as Partial<BotPrefs>) };
     if (!["premwadee", "niwat", "achara", "browser"].includes(parsed.voice)) parsed.voice = "premwadee";
     if (parsed.speed !== 0.9 && parsed.speed !== 1.1) parsed.speed = 1;
+    if (!["fusion", "google", "gpt", "grok"].includes(parsed.brainMode)) parsed.brainMode = "fusion";
+    if (typeof parsed.liveSearch !== "boolean") parsed.liveSearch = true;
     return parsed;
   } catch {
     return defaultBotPrefs();

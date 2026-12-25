@@ -1,11 +1,17 @@
 import { readJson } from "./readJson";
 import { novaFallbackReply, type NovaMapContext, type NovaMapIdea, type NovaTurn } from "./novaPersona";
+import { safeHttpUrl, type NovaBrainMode, type NovaSource } from "./novaSearchShared";
 import type { Lang, ProviderConfig } from "./types";
 
 export type NovaChatResult = {
   reply: string;
   mapIdea: NovaMapIdea | null;
   source: "model" | "fallback";
+  brain: NovaBrainMode;
+  brainsUsed: string[];
+  sources: NovaSource[];
+  liveSearch: boolean;
+  googleSearchUrl: string;
 };
 
 export async function callNovaChat(opts: {
@@ -14,15 +20,28 @@ export async function callNovaChat(opts: {
   botName: string;
   lang: Lang;
   config: ProviderConfig;
+  brain: NovaBrainMode;
+  liveSearch: boolean;
+  keys: { gemini: string; openai: string; grok: string };
+  searchKeys?: { googleCseKey: string; googleCseCx: string; serperKey: string };
 }): Promise<NovaChatResult> {
-  const fallback = () => {
+  const fallback = (): NovaChatResult => {
     const local = novaFallbackReply({
       botName: opts.botName,
       lang: opts.lang,
       messages: opts.messages,
       mapContext: opts.mapContext,
     });
-    return { reply: local.reply.replace(/\n?MAP_IDEA:\s*.+$/im, "").trim(), mapIdea: local.mapIdea, source: "fallback" as const };
+    return {
+      reply: local.reply.replace(/\n?MAP_IDEA:\s*.+$/im, "").trim(),
+      mapIdea: local.mapIdea,
+      source: "fallback",
+      brain: opts.brain,
+      brainsUsed: [],
+      sources: [],
+      liveSearch: false,
+      googleSearchUrl: "",
+    };
   };
 
   try {
@@ -37,6 +56,10 @@ export async function callNovaChat(opts: {
         mapContext: opts.mapContext,
         botName: opts.botName,
         lang: opts.lang,
+        brain: opts.brain,
+        liveSearch: opts.liveSearch,
+        keys: opts.keys,
+        searchKeys: opts.searchKeys,
         provider: opts.config.provider === "demo" ? "" : opts.config.provider,
         model: opts.config.provider === "demo" ? "" : opts.config.model,
         apiKey: opts.config.provider === "demo" ? "" : opts.config.apiKey,
@@ -47,6 +70,11 @@ export async function callNovaChat(opts: {
       reply?: string;
       mapIdea?: NovaMapIdea | null;
       source?: "model" | "fallback";
+      brain?: NovaBrainMode;
+      brainsUsed?: string[];
+      sources?: NovaSource[];
+      liveSearch?: boolean;
+      googleSearchUrl?: string;
       error?: string;
     }>(res);
     if (!res.ok || !data.reply) return fallback();
@@ -54,10 +82,39 @@ export async function callNovaChat(opts: {
       reply: data.reply,
       mapIdea: data.mapIdea ?? null,
       source: data.source === "model" ? "model" : "fallback",
+      brain: data.brain || opts.brain,
+      brainsUsed: Array.isArray(data.brainsUsed) ? data.brainsUsed : [],
+      sources: sanitizeSources(data.sources),
+      liveSearch: Boolean(data.liveSearch),
+      googleSearchUrl: safeGoogleSearchUrl(data.googleSearchUrl),
     };
   } catch {
     return fallback();
   }
+}
+
+function safeGoogleSearchUrl(value: string | undefined) {
+  const href = safeHttpUrl(String(value || ""));
+  if (!href) return "";
+  try {
+    const url = new URL(href);
+    if (url.hostname !== "www.google.com" && url.hostname !== "google.com") return "";
+    if (url.pathname !== "/search") return "";
+    return url.toString();
+  } catch {
+    return "";
+  }
+}
+
+function sanitizeSources(sources: NovaSource[] | undefined) {
+  if (!Array.isArray(sources)) return [];
+  return sources
+    .map((source) => ({
+      title: String(source?.title || "").slice(0, 140),
+      url: safeHttpUrl(String(source?.url || "")),
+      snippet: String(source?.snippet || "").slice(0, 280),
+    }))
+    .filter((source) => source.url && source.title);
 }
 
 function isLocalUrl(url: string) {
@@ -75,6 +132,7 @@ async function callLocalNova(opts: {
   botName: string;
   lang: Lang;
   config: ProviderConfig;
+  brain: NovaBrainMode;
 }): Promise<NovaChatResult> {
   const { novaSystemPrompt, inferMapIdea, stripMapIdea } = await import("./novaPersona");
   const base = opts.config.baseUrl.replace(/\/$/, "");
@@ -102,5 +160,10 @@ async function callLocalNova(opts: {
     reply: stripMapIdea(raw),
     mapIdea: inferMapIdea(lastUser, raw),
     source: "model",
+    brain: opts.brain,
+    brainsUsed: ["local"],
+    sources: [],
+    liveSearch: false,
+    googleSearchUrl: "",
   };
 }

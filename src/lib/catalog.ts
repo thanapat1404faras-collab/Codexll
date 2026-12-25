@@ -360,6 +360,9 @@ export function defaultSettings(): AppSettings {
     meshyKey: "",
     tripoKey: "",
     prefer3d: "auto",
+    googleCseKey: "",
+    googleCseCx: "",
+    serperKey: "",
   };
   return applyGrokCodexCoop(base);
 }

@@ -32,6 +32,9 @@ export function loadSettings(): AppSettings {
       pipelineRev: Number(parsed.pipelineRev) || 0,
       astraModel: parsed.astraModel?.trim() || base.astraModel,
       pauseOnQuota: parsed.pauseOnQuota !== false,
+      googleCseKey: String(parsed.googleCseKey || ""),
+      googleCseCx: String(parsed.googleCseCx || ""),
+      serperKey: String(parsed.serperKey || ""),
     };
     if (merged.pipelineRev !== PIPELINE_REV) {
       return applyGrokCodexCoop({ ...merged, tokenBudget: Math.max(merged.tokenBudget || 0, 8000) });

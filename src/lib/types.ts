@@ -175,6 +175,9 @@ export type AppSettings = {
   meshyKey: string;
   tripoKey: string;
   prefer3d: "auto" | "meshy" | "tripo" | "procedural";
+  googleCseKey: string;
+  googleCseCx: string;
+  serperKey: string;
 };
 
 export type UsageTotals = {
