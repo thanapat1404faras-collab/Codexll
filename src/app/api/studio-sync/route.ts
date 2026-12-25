@@ -1,5 +1,7 @@
-import { NextRequest, NextResponse } from "next/server";
+import { timingSafeEqual } from "node:crypto";
+import { NextRequest } from "next/server";
 import { allowRequest, readJsonLimited } from "@/lib/netGuard";
+import { privateJson, requireViewer } from "@/lib/requireViewer";
 
 export const runtime = "nodejs";
 
@@ -23,25 +25,29 @@ type Ack = {
 let pending: { token: string; bundle: Bundle } | null = null;
 let lastAck: Ack | null = null;
 let lastAckToken = "";
+let boundToken = "";
 let lastPluginPoll = 0;
 
 export async function GET(req: NextRequest) {
+  const denied = await requireViewer(req);
+  if (denied) return denied;
+
   if (!allowRequest("studio-sync", 120)) {
-    return NextResponse.json({ ok: false, error: "rate_limited" }, { status: 429 });
+    return privateJson({ ok: false, error: "rate_limited" }, 429);
   }
 
   const url = new URL(req.url);
   if (url.searchParams.get("poll") === "1") {
     const token = presentedToken(req, url);
-    if (!tokenFormatOk(token)) return NextResponse.json({ ok: false, error: "bad_token" }, { status: 401 });
+    if (!tokenAccepted(token)) return privateJson({ ok: false, error: "bad_token" }, 401);
     lastPluginPoll = Date.now();
-    if (!pending || pending.token !== token) return NextResponse.json({ ok: true, bundle: null });
+    if (!pending || !sameToken(pending.token, token)) return privateJson({ ok: true, bundle: null });
     const bundle = pending.bundle;
     pending = null;
-    return NextResponse.json({ ok: true, bundle });
+    return privateJson({ ok: true, bundle });
   }
 
-  return NextResponse.json({
+  return privateJson({
     ok: true,
     studioConnected: Date.now() - lastPluginPoll < 8000,
     lastPluginPollMs: lastPluginPoll ? Date.now() - lastPluginPoll : -1,
@@ -51,8 +57,11 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const denied = await requireViewer(req);
+  if (denied) return denied;
+
   if (!allowRequest("studio-sync", 120)) {
-    return NextResponse.json({ ok: false, error: "rate_limited" }, { status: 429 });
+    return privateJson({ ok: false, error: "rate_limited" }, 429);
   }
 
   let body: { action?: string; bundle?: Bundle; ack?: Partial<Ack> };
@@ -60,32 +69,33 @@ export async function POST(req: NextRequest) {
     body = await readJsonLimited<typeof body>(req, 1_500_000);
   } catch (err) {
     const tooLarge = err instanceof Error && err.message === "payload_too_large";
-    return NextResponse.json({ ok: false, error: tooLarge ? "payload_too_large" : "invalid_json" }, { status: tooLarge ? 413 : 400 });
+    return privateJson({ ok: false, error: tooLarge ? "payload_too_large" : "invalid_json" }, tooLarge ? 413 : 400);
   }
 
   const url = new URL(req.url);
   const token = presentedToken(req, url);
-  if (!tokenFormatOk(token)) {
-    return NextResponse.json({ ok: false, error: "bad_token" }, { status: 401 });
+  if (!tokenAccepted(token)) {
+    return privateJson({ ok: false, error: "bad_token" }, 401);
   }
 
   if (body.action === "push") {
     const bundle = body.bundle;
     if (!bundle?.mapName || !Array.isArray(bundle.parts) || bundle.parts.length > 400) {
-      return NextResponse.json({ ok: false, error: "invalid_bundle" }, { status: 400 });
+      return privateJson({ ok: false, error: "invalid_bundle" }, 400);
     }
     if (Array.isArray(bundle.scripts) && bundle.scripts.length > 80) {
-      return NextResponse.json({ ok: false, error: "invalid_bundle" }, { status: 400 });
+      return privateJson({ ok: false, error: "invalid_bundle" }, 400);
     }
+    boundToken = token;
     pending = { token, bundle: { ...bundle, id: bundle.id || `${Date.now()}` } };
     lastAck = null;
     lastAckToken = token;
-    return NextResponse.json({ ok: true, id: pending.bundle.id });
+    return privateJson({ ok: true, id: pending.bundle.id });
   }
 
   if (body.action === "ack") {
-    if (!lastAckToken || token !== lastAckToken) {
-      return NextResponse.json({ ok: false, error: "bad_token" }, { status: 401 });
+    if (!lastAckToken || !sameToken(token, lastAckToken)) {
+      return privateJson({ ok: false, error: "bad_token" }, 401);
     }
     lastAck = {
       id: String(body.ack?.id || ""),
@@ -96,10 +106,10 @@ export async function POST(req: NextRequest) {
       error: body.ack?.error ? String(body.ack.error).slice(0, 240) : "",
       at: Date.now(),
     };
-    return NextResponse.json({ ok: true });
+    return privateJson({ ok: true });
   }
 
-  return NextResponse.json({ ok: false, error: "unknown_action" }, { status: 400 });
+  return privateJson({ ok: false, error: "unknown_action" }, 400);
 }
 
 function presentedToken(req: NextRequest, url: URL) {
@@ -107,5 +117,18 @@ function presentedToken(req: NextRequest, url: URL) {
 }
 
 function tokenFormatOk(token: string) {
-  return token.length >= 1 && token.length <= 80;
+  return /^[A-Za-z0-9._-]{16,80}$/.test(token);
+}
+
+function tokenAccepted(token: string) {
+  if (!tokenFormatOk(token)) return false;
+  if (!boundToken) return true;
+  return sameToken(token, boundToken);
+}
+
+function sameToken(left: string, right: string) {
+  const a = Buffer.from(left);
+  const b = Buffer.from(right);
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
 }

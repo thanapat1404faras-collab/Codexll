@@ -1,5 +1,6 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest } from "next/server";
 import { allowRequest, postPinnedJson, readJsonLimited, resolvePublicHost } from "@/lib/netGuard";
+import { privateJson, requireViewer } from "@/lib/requireViewer";
 
 export const runtime = "nodejs";
 
@@ -23,8 +24,11 @@ type Body = {
 };
 
 export async function POST(req: NextRequest) {
+  const denied = await requireViewer(req);
+  if (denied) return denied;
+
   if (!allowRequest("ai", 40)) {
-    return NextResponse.json({ error: "rate_limited" }, { status: 429 });
+    return privateJson({ error: "rate_limited" }, 429);
   }
 
   let body: Body;
@@ -32,7 +36,7 @@ export async function POST(req: NextRequest) {
     body = await readJsonLimited<Body>(req, 64_000);
   } catch (err) {
     const tooLarge = err instanceof Error && err.message === "payload_too_large";
-    return NextResponse.json({ error: tooLarge ? "payload_too_large" : "invalid_json" }, { status: tooLarge ? 413 : 400 });
+    return privateJson({ error: tooLarge ? "payload_too_large" : "invalid_json" }, tooLarge ? 413 : 400);
   }
 
   const provider = String(body.provider || "");
@@ -43,19 +47,19 @@ export async function POST(req: NextRequest) {
   const maxTokens = clamp(Number(body.maxTokens) || 700, 64, 2500);
 
   if (!/^[a-zA-Z0-9._:\/-]{1,120}$/.test(model)) {
-    return NextResponse.json({ error: "invalid_model" }, { status: 400 });
+    return privateJson({ error: "invalid_model" }, 400);
   }
   if (!system || !user) {
-    return NextResponse.json({ error: "missing_prompt" }, { status: 400 });
+    return privateJson({ error: "missing_prompt" }, 400);
   }
   if (apiKey.length > 400) {
-    return NextResponse.json({ error: "invalid_key" }, { status: 400 });
+    return privateJson({ error: "invalid_key" }, 400);
   }
 
   try {
     const target = await resolveTarget(provider, body.baseUrl);
     if (provider !== "custom" && !apiKey) {
-      return NextResponse.json({ error: "missing_key" }, { status: 400 });
+      return privateJson({ error: "missing_key" }, 400);
     }
 
     const headers: Record<string, string> = {
@@ -86,12 +90,12 @@ export async function POST(req: NextRequest) {
     clearTimeout(timer);
 
     if (upstream.status >= 300 && upstream.status < 400) {
-      return NextResponse.json({ error: "provider_error", status: upstream.status, detail: "redirect_blocked" }, { status: 502 });
+      return privateJson({ error: "provider_error", status: upstream.status, detail: "redirect_blocked" }, 502);
     }
     if (upstream.status < 200 || upstream.status >= 300) {
-      return NextResponse.json(
+      return privateJson(
         { error: "provider_error", status: upstream.status, detail: sanitize(upstream.text).slice(0, 280) },
-        { status: 502 },
+        502,
       );
     }
 
@@ -100,7 +104,7 @@ export async function POST(req: NextRequest) {
       usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
     };
     const text = data.choices?.[0]?.message?.content ?? "";
-    return NextResponse.json({
+    return privateJson({
       text,
       usage: {
         prompt: data.usage?.prompt_tokens ?? 0,
@@ -110,7 +114,7 @@ export async function POST(req: NextRequest) {
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : "proxy_failed";
-    return NextResponse.json({ error: "proxy_failed", detail: sanitize(message) }, { status: 502 });
+    return privateJson({ error: "proxy_failed", detail: sanitize(message) }, 502);
   }
 }
 

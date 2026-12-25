@@ -1,27 +1,31 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest } from "next/server";
 import { allowRequest, readJsonLimited } from "@/lib/netGuard";
+import { privateJson, requireViewer } from "@/lib/requireViewer";
 
 export const runtime = "nodejs";
 
 export async function POST(req: NextRequest) {
-  if (!allowRequest("threed", 8)) return NextResponse.json({ error: "rate_limited" }, { status: 429 });
+  const denied = await requireViewer(req);
+  if (denied) return denied;
+
+  if (!allowRequest("threed", 8)) return privateJson({ error: "rate_limited" }, 429);
 
   let body: { vendor?: string; apiKey?: string; prompt?: string };
   try {
     body = await readJsonLimited<typeof body>(req, 8_000);
   } catch (err) {
     const tooLarge = err instanceof Error && err.message === "payload_too_large";
-    return NextResponse.json({ error: tooLarge ? "payload_too_large" : "invalid_json" }, { status: tooLarge ? 413 : 400 });
+    return privateJson({ error: tooLarge ? "payload_too_large" : "invalid_json" }, tooLarge ? 413 : 400);
   }
 
   const vendor = body.vendor === "tripo" ? "tripo" : body.vendor === "meshy" ? "meshy" : "";
   const apiKey = String(body.apiKey || "");
   const prompt = String(body.prompt || "").slice(0, 400);
   if (!vendor || !apiKey || !prompt) {
-    return NextResponse.json({ error: "missing_fields" }, { status: 400 });
+    return privateJson({ error: "missing_fields" }, 400);
   }
   if (apiKey.length > 400) {
-    return NextResponse.json({ error: "invalid_key" }, { status: 400 });
+    return privateJson({ error: "invalid_key" }, 400);
   }
 
   try {
@@ -42,13 +46,10 @@ export async function POST(req: NextRequest) {
       });
       const data = (await created.json()) as { result?: string; message?: string };
       if (!created.ok || !data.result) {
-        return NextResponse.json(
-          { error: "meshy_failed", detail: String(data.message || created.status) },
-          { status: 502 },
-        );
+        return privateJson({ error: "meshy_failed", detail: String(data.message || created.status) }, 502);
       }
       const modelUrl = await pollMeshy(data.result, apiKey);
-      return NextResponse.json({ vendor, taskId: data.result, modelUrl });
+      return privateJson({ vendor, taskId: data.result, modelUrl });
     }
 
     const created = await fetch("https://api.tripo3d.ai/v2/openapi/task", {
@@ -66,16 +67,13 @@ export async function POST(req: NextRequest) {
     const data = (await created.json()) as { data?: { task_id?: string }; message?: string };
     const taskId = data.data?.task_id;
     if (!created.ok || !taskId) {
-      return NextResponse.json(
-        { error: "tripo_failed", detail: String(data.message || created.status) },
-        { status: 502 },
-      );
+      return privateJson({ error: "tripo_failed", detail: String(data.message || created.status) }, 502);
     }
     const modelUrl = await pollTripo(taskId, apiKey);
-    return NextResponse.json({ vendor, taskId, modelUrl });
+    return privateJson({ vendor, taskId, modelUrl });
   } catch (err) {
     const message = err instanceof Error ? err.message : "threed_failed";
-    return NextResponse.json({ error: "threed_failed", detail: message.slice(0, 200) }, { status: 502 });
+    return privateJson({ error: "threed_failed", detail: message.slice(0, 200) }, 502);
   }
 }
 

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { synthesizeEdge, type NeuralVoice } from "@/lib/edgeTts";
 import { allowRequest, readJsonLimited } from "@/lib/netGuard";
+import { privateJson, requireViewer } from "@/lib/requireViewer";
 import { chunkSpeechText, cleanSpeechText } from "@/lib/ttsText";
 
 export const runtime = "nodejs";
@@ -23,8 +24,11 @@ type Body = {
 };
 
 export async function POST(req: NextRequest) {
+  const denied = await requireViewer(req);
+  if (denied) return denied;
+
   if (!allowRequest("tts", 30)) {
-    return NextResponse.json({ error: "rate_limited" }, { status: 429 });
+    return privateJson({ error: "rate_limited" }, 429);
   }
 
   let body: Body;
@@ -32,11 +36,11 @@ export async function POST(req: NextRequest) {
     body = await readJsonLimited<Body>(req, 8_000);
   } catch (err) {
     const tooLarge = err instanceof Error && err.message === "payload_too_large";
-    return NextResponse.json({ error: tooLarge ? "payload_too_large" : "invalid_json" }, { status: tooLarge ? 413 : 400 });
+    return privateJson({ error: tooLarge ? "payload_too_large" : "invalid_json" }, tooLarge ? 413 : 400);
   }
 
   const text = cleanSpeechText(String(body.text || ""));
-  if (!text) return NextResponse.json({ error: "empty_text" }, { status: 400 });
+  if (!text) return privateJson({ error: "empty_text" }, 400);
 
   const lang = body.lang === "en-US" ? "en-US" : "th-TH";
   const requested = String(body.voice || "premwadee");
@@ -52,7 +56,7 @@ export async function POST(req: NextRequest) {
     remember(cacheKey, audio);
     return audioResponse(audio, "neural");
   } catch {
-    return NextResponse.json({ error: "tts_failed" }, { status: 502 });
+    return privateJson({ error: "tts_failed" }, 502);
   }
 }
 
@@ -123,7 +127,7 @@ function audioResponse(audio: Buffer, source: string) {
     headers: {
       "Content-Type": "audio/mpeg",
       "Content-Length": String(audio.length),
-      "Cache-Control": "no-store",
+      "Cache-Control": "private, no-store",
       "X-TTS-Source": source,
     },
   });
