@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { Mic, MicOff, RefreshCw, Volume2, VolumeX } from "lucide-react";
-import { configuredProvider, providerBadge, t } from "@/lib/catalog";
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { Volume2, VolumeX } from "lucide-react";
+import { t } from "@/lib/catalog";
 import { callModel } from "@/lib/clientAi";
 import { resolveProvider } from "@/lib/pipeline";
 import {
@@ -11,12 +11,12 @@ import {
   demoBotReply,
   extractMapPrompt,
   findWakeCommand,
+  isConnectCommand,
   isMapCommand,
   loadBotPrefs,
   saveBotPrefs,
   stripMapPrompt,
   type BotPrefs,
-  type BotSpeed,
   type BotVoiceId,
 } from "@/lib/botVoice";
 import { cleanSpeechText } from "@/lib/ttsText";
@@ -41,11 +41,21 @@ type Props = {
   settings: AppSettings;
   botName: string;
   mapSummary: string;
+  prefsEpoch?: number;
   onBotName: (name: string) => void;
   onMapCommand: (prompt: string) => void;
+  onConnectCommand: () => Promise<string>;
 };
 
-export default function BotAssistant({ lang, settings, botName, mapSummary, onBotName, onMapCommand }: Props) {
+export type BotAssistantHandle = {
+  speakLine: (text: string) => Promise<void>;
+  submitText: (text: string) => Promise<void>;
+};
+
+const BotAssistant = forwardRef<BotAssistantHandle, Props>(function BotAssistant(
+  { lang, settings, botName, mapSummary, prefsEpoch = 0, onBotName, onMapCommand, onConnectCommand },
+  ref,
+) {
   const [prefs, setPrefs] = useState<BotPrefs>({
     name: "NOVA",
     muted: false,
@@ -63,16 +73,10 @@ export default function BotAssistant({ lang, settings, botName, mapSummary, onBo
   const [mood, setMood] = useState<BotMood>("idle");
   const [status, setStatus] = useState("");
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
-  const [level, setLevel] = useState(0);
-  const [bars, setBars] = useState<number[]>(() => Array.from({ length: 16 }, () => 8));
   const prefsRef = useRef(prefs);
   const nameRef = useRef(botName);
   const wakeArmed = useRef(false);
   const recRef = useRef<SpeechRec | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const audioRef = useRef<AudioContext | null>(null);
-  const rafRef = useRef(0);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
   const voiceAudioRef = useRef<HTMLAudioElement | null>(null);
   const audioUrlRef = useRef("");
   const speakGen = useRef(0);
@@ -108,6 +112,12 @@ export default function BotAssistant({ lang, settings, botName, mapSummary, onBo
   }, [prefs, botName, ready]);
 
   useEffect(() => {
+    if (!ready || prefsEpoch === 0) return;
+    const loaded = loadBotPrefs();
+    setPrefs(loaded);
+  }, [prefsEpoch, ready]);
+
+  useEffect(() => {
     if (!ready) return;
     setLines((prev) =>
       prev.map((line) =>
@@ -131,7 +141,6 @@ export default function BotAssistant({ lang, settings, botName, mapSummary, onBo
 
   useEffect(() => {
     return () => {
-      stopMeter();
       stopPlayback();
     };
   }, []);
@@ -170,67 +179,22 @@ export default function BotAssistant({ lang, settings, botName, mapSummary, onBo
       const chosen = list.some((device) => device.deviceId === prefs.deviceId) ? prefs.deviceId : list[0].deviceId;
       updatePrefs({ deviceId: chosen });
       await startMeter(chosen);
-      setStatus(t(lang, "เลือกไมโครโฟนได้แล้ว ลองพูดแล้วดูแถบเสียง", "Microphone list is ready. Speak and watch the level meter."));
+      setStatus(t(lang, "เลือกไมโครโฟนได้แล้ว", "Microphone is ready."));
     } catch {
       setStatus(t(lang, "ยังไม่ได้อนุญาตไมโครโฟน กรุณากดอนุญาตในเบราว์เซอร์", "Microphone permission was not granted. Allow it in the browser."));
     }
   }
 
   async function startMeter(deviceId: string) {
-    stopMeter();
     if (!deviceId || !navigator.mediaDevices?.getUserMedia) return;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: { deviceId: { exact: deviceId } },
       });
-      streamRef.current = stream;
-      const context = new AudioContext();
-      audioRef.current = context;
-      const source = context.createMediaStreamSource(stream);
-      const analyser = context.createAnalyser();
-      analyser.fftSize = 64;
-      source.connect(analyser);
-      const data = new Uint8Array(analyser.frequencyBinCount);
-      const tick = () => {
-        analyser.getByteFrequencyData(data);
-        const avg = data.reduce((sum, value) => sum + value, 0) / data.length;
-        setLevel(Math.min(100, Math.round((avg / 180) * 100)));
-        setBars(Array.from({ length: 16 }, (_, i) => 6 + Math.round((data[i] || 0) / 8)));
-        drawWave(data);
-        rafRef.current = requestAnimationFrame(tick);
-      };
-      tick();
+      stream.getTracks().forEach((track) => track.stop());
     } catch {
-      setStatus(t(lang, "เปิดไมโครโฟนที่เลือกไม่สำเร็จ ลองกดรีเฟรชรายชื่อไมค์", "Could not open the selected microphone. Refresh the device list."));
+      setStatus(t(lang, "เปิดไมโครโฟนที่เลือกไม่สำเร็จ ลองเลือกไมค์ใหม่", "Could not open the selected microphone. Choose another mic."));
     }
-  }
-
-  function stopMeter() {
-    if (rafRef.current) cancelAnimationFrame(rafRef.current);
-    rafRef.current = 0;
-    streamRef.current?.getTracks().forEach((track) => track.stop());
-    streamRef.current = null;
-    void audioRef.current?.close();
-    audioRef.current = null;
-    setLevel(0);
-  }
-
-  function drawWave(data: Uint8Array) {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.strokeStyle = "#5ce1ff";
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    data.forEach((value, index) => {
-      const x = (index / Math.max(data.length - 1, 1)) * canvas.width;
-      const y = canvas.height - (value / 255) * canvas.height;
-      if (index === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    });
-    ctx.stroke();
   }
 
   function startWake() {
@@ -313,6 +277,10 @@ export default function BotAssistant({ lang, settings, botName, mapSummary, onBo
   }
 
   async function handleHeard(transcript: string, fromWake: boolean) {
+    if (isConnectCommand(transcript)) {
+      await converse(transcript);
+      return;
+    }
     if (fromWake && prefsRef.current.wakeMode) {
       const command = findWakeCommand(transcript, nameRef.current);
       if (command === null && !wakeArmed.current) return;
@@ -338,6 +306,11 @@ export default function BotAssistant({ lang, settings, botName, mapSummary, onBo
     setMood("thinking");
     setStatus(t(lang, `${botName} กำลังคิด...`, `${botName} is thinking...`));
     const mapReady = Boolean(mapSummary);
+    if (isConnectCommand(clean)) {
+      const spoken = await onConnectCommand();
+      await reply(spoken, true);
+      return;
+    }
     let spoken = demoBotReply(botName, clean, lang, mapReady);
     let mapPrompt = isMapCommand(clean) ? clean : "";
     const cfg = resolveProvider(settings, "director");
@@ -487,6 +460,15 @@ export default function BotAssistant({ lang, settings, botName, mapSummary, onBo
     setStatus(t(lang, "ทดสอบเสียงเสร็จแล้ว", "Voice test finished"));
   }
 
+  useImperativeHandle(ref, () => ({
+    speakLine: async (text: string) => {
+      await reply(text, true);
+    },
+    submitText: async (text: string) => {
+      await converse(text);
+    },
+  }));
+
   function chime() {
     try {
       const context = new AudioContext();
@@ -504,47 +486,48 @@ export default function BotAssistant({ lang, settings, botName, mapSummary, onBo
     }
   }
 
+  const latestReply = [...lines].reverse().find((line) => line.role === "bot")?.text || "";
+
   return (
-    <section className="bot-panel">
-      <div className="bot-head">
-        <div className={`bot-orb ${mood}`} aria-hidden>
-          <i />
-        </div>
-        <div>
-          <strong>{t(lang, "คุยกับ Bot", "Talk with the Bot")}</strong>
-          <p className="muted">{t(lang, `เรียกชื่อ “${botName}” แล้วพูดคำสั่งได้เลย`, `Say “${botName}”, then speak a command.`)}</p>
-          <span className={`node-badge badge-${configuredProvider(settings, "director")}`}>
-            {providerBadge(configuredProvider(settings, "director"))}
-          </span>
-        </div>
+    <section className="nova-panel">
+      <div className="nova-name-row">
+        <input
+          value={draftName}
+          onChange={(e) => setDraftName(e.target.value)}
+          onBlur={() => onBotName(cleanBotName(draftName))}
+          maxLength={24}
+          aria-label={t(lang, "ชื่อ Bot", "Bot name")}
+        />
+        <button
+          type="button"
+          className="icon-quiet"
+          onClick={() => {
+            if (!prefs.muted) stopPlayback();
+            updatePrefs({ muted: !prefs.muted });
+          }}
+          aria-label={prefs.muted ? t(lang, "เปิดเสียง", "Unmute") : t(lang, "ปิดเสียง", "Mute")}
+        >
+          {prefs.muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
+        </button>
       </div>
 
-      <label className="bot-name-edit">
-        {t(lang, "ตั้งชื่อ Bot", "Bot name")}
-        <span>
-          <input
-            value={draftName}
-            onChange={(e) => setDraftName(e.target.value)}
-            onBlur={() => onBotName(cleanBotName(draftName))}
-            maxLength={24}
-          />
-          <button type="button" onClick={() => onBotName(cleanBotName(draftName))}>
-            {t(lang, "บันทึกชื่อ", "Save name")}
-          </button>
-        </span>
-      </label>
-
-      <div className="bot-chat" aria-live="polite">
-        {lines.map((line) => (
-          <p key={line.id} className={line.role}>
-            <b>{line.role === "bot" ? botName : t(lang, "คุณ", "You")}</b>
-            {line.text}
-          </p>
-        ))}
-      </div>
+      <button
+        type="button"
+        className={`nova-orb ${mood}${prefs.wakeMode ? " listening" : ""}`}
+        onClick={() => {
+          if (prefs.wakeMode || mood === "listening") updatePrefs({ wakeMode: false });
+          else {
+            updatePrefs({ wakeMode: true });
+            startPushToTalk();
+          }
+        }}
+        aria-label={t(lang, "เปิดหรือปิดการฟังของ NOVA", "Toggle NOVA listening")}
+      >
+        <span />
+      </button>
 
       <form
-        className="bot-compose"
+        className="nova-compose"
         onSubmit={(e) => {
           e.preventDefault();
           const text = input;
@@ -555,77 +538,26 @@ export default function BotAssistant({ lang, settings, botName, mapSummary, onBo
         <input
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          placeholder={t(lang, `พิมพ์คุยกับ ${botName}`, `Type to ${botName}`)}
+          placeholder={t(lang, "อยากสร้างอะไร?", "What do you want to build?")}
         />
-        <button type="submit">{t(lang, "ส่ง", "Send")}</button>
+        <button className="nova-send" type="submit" aria-label={t(lang, "ส่ง", "Send")}>↑</button>
       </form>
 
-      <div className="bot-controls">
-        <button type="button" className={prefs.wakeMode ? "active" : ""} onClick={() => updatePrefs({ wakeMode: !prefs.wakeMode })}>
-          {prefs.wakeMode ? t(lang, "ปิดโหมดเรียกชื่อ", "Turn wake mode off") : t(lang, "โหมดเรียกชื่อ Bot", "Wake-word mode")}
-        </button>
-        <button type="button" onClick={startPushToTalk}>
-          <Mic size={14} />
-          {t(lang, "กดเพื่อพูด", "Push to talk")}
-        </button>
-        <button type="button" onClick={() => updatePrefs({ speechLang: prefs.speechLang === "th-TH" ? "en-US" : "th-TH" })}>
-          {prefs.speechLang === "th-TH" ? "TH" : "EN"}
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            if (!prefs.muted) stopPlayback();
-            updatePrefs({ muted: !prefs.muted });
-          }}
-          title={t(lang, "ปิดหรือเปิดเสียงพูดของ Bot", "Mute or unmute the Bot voice")}
-        >
-          {prefs.muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
-          {prefs.muted ? t(lang, "ปิดเสียง", "Muted") : t(lang, "เปิดเสียง", "Voice on")}
-        </button>
-      </div>
-
-      <div className="voice-box">
+      <div className="nova-selects">
         <label>
-          {t(lang, "เลือกเสียง Bot", "Bot voice")}
-          <select
-            value={prefs.voice}
-            onChange={(e) => updatePrefs({ voice: e.target.value as BotVoiceId })}
-          >
-            <option value="premwadee">{t(lang, "พรีมวดี (หญิง ไทยชัด)", "Premwadee (female, clear Thai)")}</option>
-            <option value="niwat">{t(lang, "นิวัฒน์ (ชาย ไทยชัด)", "Niwat (male, clear Thai)")}</option>
-            <option value="achara">{t(lang, "อัจฉรา (หญิง ฟังง่าย)", "Achara (female, easy to hear)")}</option>
-            <option value="browser">{t(lang, "เสียงในเครื่อง (Browser)", "Device voice (Browser)")}</option>
-          </select>
-        </label>
-        <label>
-          {t(lang, "ความเร็วการพูด", "Speaking speed")}
-          <select
-            value={String(prefs.speed)}
-            onChange={(e) => updatePrefs({ speed: Number(e.target.value) as BotSpeed })}
-          >
-            <option value="0.9">{t(lang, "ช้าลง (0.9x)", "Slower (0.9x)")}</option>
-            <option value="1">{t(lang, "ปกติ (1.0x)", "Normal (1.0x)")}</option>
-            <option value="1.1">{t(lang, "เร็วขึ้น (1.1x)", "Faster (1.1x)")}</option>
-          </select>
-        </label>
-        <button type="button" onClick={() => void testVoice()}>
-          {t(lang, "ทดสอบเสียง", "Test voice")}
-        </button>
-        {status ? <p className="bot-status">{status}</p> : null}
-      </div>
-
-      <div className="mic-box">
-        <label>
-          {t(lang, "เลือกไมโครโฟน", "Microphone")}
+          {t(lang, "ไมค์", "Mic")} ▾
           <select
             value={prefs.deviceId}
+            onFocus={() => {
+              if (!devices.length) void refreshDevices();
+            }}
             onChange={(e) => {
               const deviceId = e.target.value;
               updatePrefs({ deviceId });
               void startMeter(deviceId);
             }}
           >
-            <option value="">{t(lang, "ยังไม่ได้เลือกไมค์", "No microphone selected")}</option>
+            <option value="">{t(lang, "เลือกไมค์", "Choose mic")}</option>
             {devices.map((device, index) => (
               <option key={device.deviceId || index} value={device.deviceId}>
                 {device.label || `${t(lang, "ไมโครโฟน", "Microphone")} ${index + 1}`}
@@ -633,33 +565,33 @@ export default function BotAssistant({ lang, settings, botName, mapSummary, onBo
             ))}
           </select>
         </label>
-        <button type="button" onClick={() => void refreshDevices()}>
-          <RefreshCw size={14} />
-          {t(lang, "รีเฟรชรายชื่อไมค์", "Refresh devices")}
+        <label>
+          {t(lang, "เสียง", "Voice")} ▾
+          <select
+            value={prefs.voice}
+            onChange={(e) => updatePrefs({ voice: e.target.value as BotVoiceId })}
+          >
+            <option value="premwadee">{t(lang, "พรีมวดี", "Premwadee")}</option>
+            <option value="niwat">{t(lang, "นิวัฒน์", "Niwat")}</option>
+            <option value="achara">{t(lang, "อัจฉรา", "Achara")}</option>
+            <option value="browser">{t(lang, "เสียงในเครื่อง", "Device voice")}</option>
+          </select>
+        </label>
+        <button type="button" className="text-quiet" onClick={() => void testVoice()}>
+          {t(lang, "ทดสอบเสียง", "Test voice")}
         </button>
-        <div className="mic-meter" aria-label={t(lang, "ระดับเสียงไมโครโฟน", "Microphone level")}>
-          <i style={{ width: `${level}%` }} />
-          <span>{level}%</span>
-        </div>
-        <div className="mic-bars" aria-hidden>
-          {bars.map((height, index) => (
-            <b key={index} style={{ height }} />
-          ))}
-        </div>
-        <canvas ref={canvasRef} className="mic-wave" width={280} height={42} />
-        {ready && !canSpeak ? (
-          <p className="bot-status">{t(lang, "เบราว์เซอร์นี้ยังไม่รองรับการรู้จำเสียง พิมพ์คุยได้ตามปกติ", "Speech recognition is unavailable. Typing still works.")}</p>
-        ) : null}
-        {status ? <p className="bot-status">{status}</p> : <p className="bot-status">{t(lang, "กดรีเฟรชรายชื่อไมค์เพื่อขอสิทธิ์และทดสอบเสียง", "Refresh devices to grant mic access and test the meter.")}</p>}
-        {prefs.deviceId ? null : (
-          <p className="muted">
-            <MicOff size={12} /> {t(lang, "ยังไม่ได้เปิดไมค์", "Microphone is off")}
-          </p>
-        )}
       </div>
+
+      <p className="nova-reply" aria-live="polite">{latestReply}</p>
+      {status ? <p className="bot-status">{status}</p> : null}
+      {ready && !canSpeak ? (
+        <p className="bot-status">{t(lang, "เบราว์เซอร์นี้ยังพิมพ์คุยได้ตามปกติ", "You can still type in this browser.")}</p>
+      ) : null}
     </section>
   );
-}
+});
+
+export default BotAssistant;
 
 function getSpeechCtor() {
   if (typeof window === "undefined") return null;

@@ -37,6 +37,30 @@ export async function GET(req: NextRequest) {
   }
 
   const url = new URL(req.url);
+  if (url.searchParams.get("bridge") === "1") {
+    try {
+      const probe = await fetch("http://127.0.0.1:4848/health", { cache: "no-store" });
+      if (!probe.ok) {
+        return privateJson({ ok: false, studioConnected: false, lastPluginPollMs: -1 });
+      }
+      const data = (await probe.json()) as {
+        ok?: boolean;
+        studioConnected?: boolean;
+        lastPluginPollMs?: number;
+        pending?: boolean;
+        lastAck?: unknown;
+      };
+      return privateJson({
+        ok: Boolean(data.ok),
+        studioConnected: Boolean(data.studioConnected),
+        lastPluginPollMs: Number(data.lastPluginPollMs ?? -1),
+        pending: Boolean(data.pending),
+        lastAck: data.lastAck ?? null,
+      });
+    } catch {
+      return privateJson({ ok: false, studioConnected: false, lastPluginPollMs: -1 });
+    }
+  }
   if (url.searchParams.get("poll") === "1") {
     const token = presentedToken(req, url);
     if (!tokenAccepted(token)) return privateJson({ ok: false, error: "bad_token" }, 401);

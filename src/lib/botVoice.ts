@@ -71,6 +71,19 @@ export function isMapCommand(text: string) {
   return /(แมพ|แผนที่|obby|map|สร้าง|ทำแมพ|แก้แมพ|เพิ่ม|โมเดล|vfx|สคริปต์|build|create|edit|make a map|roblox)/i.test(value);
 }
 
+export function isConnectCommand(text: string) {
+  const spaced = normalizeSpeech(text);
+  const compact = spaced.replace(/\s+/g, "");
+  if (!spaced) return false;
+  if (compact.includes("เชื่อมต่อrobloxstudio") || compact.includes("เชื่อมrobloxstudio") || compact.includes("เชื่อมroblox")) {
+    return true;
+  }
+  if (/connect(\s*to)?\s*roblox(\s*studio)?/.test(spaced)) return true;
+  if (/เชื่อม(ต่อ)?\s*roblox(\s*studio)?/.test(spaced)) return true;
+  if (compact.includes("เชื่อมต่อสตูดิโอ") || compact.includes("connectstudio")) return true;
+  return false;
+}
+
 export function demoBotReply(botName: string, text: string, lang: Lang, mapReady: boolean) {
   const value = normalizeSpeech(text);
   if (!value) {

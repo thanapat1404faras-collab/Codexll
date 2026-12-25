@@ -134,9 +134,10 @@ export async function pushLocalFallback(token: string, bundle: StudioBundle) {
 
 export async function localHealth(): Promise<BridgeHealth | null> {
   try {
-    const res = await fetch("/api/studio-sync", { cache: "no-store" });
+    const res = await fetch("/api/studio-sync?bridge=1", { cache: "no-store" });
     if (!res.ok) return null;
-    return (await res.json()) as BridgeHealth;
+    const data = (await res.json()) as BridgeHealth;
+    return data.ok ? data : null;
   } catch {
     return null;
   }

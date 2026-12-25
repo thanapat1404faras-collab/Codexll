@@ -2,9 +2,9 @@
 
 import { useEffect, useRef } from "react";
 import * as THREE from "three";
-import type { MapSpec } from "@/lib/types";
+import type { Lang, MapSpec } from "@/lib/types";
 
-export default function MapPreview({ map }: { map: MapSpec | null }) {
+export default function MapPreview({ map, lang = "th" }: { map: MapSpec | null; lang?: Lang }) {
   const host = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -155,7 +155,7 @@ export default function MapPreview({ map }: { map: MapSpec | null }) {
       window.removeEventListener("pointermove", onMove);
       renderer.domElement.removeEventListener("wheel", onWheel);
       renderer.dispose();
-      el.removeChild(renderer.domElement);
+      renderer.domElement.remove();
       scene.traverse((obj) => {
         const mesh = obj as THREE.Mesh;
         if (mesh.geometry) mesh.geometry.dispose();
@@ -167,7 +167,7 @@ export default function MapPreview({ map }: { map: MapSpec | null }) {
   }, [map]);
 
   if (!map) {
-    return <div className="preview-empty">รันพรอมต์เพื่อดูพรีวิวแมพ 3D</div>;
+    return <div className="preview-empty">{lang === "th" ? "ตัวอย่างแมป" : "Map preview"}</div>;
   }
   return <div className="preview-canvas" ref={host} />;
 }
