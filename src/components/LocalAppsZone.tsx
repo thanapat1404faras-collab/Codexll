@@ -50,12 +50,12 @@ export default function LocalAppsZone({ lang }: { lang: Lang }) {
   }
 
   return (
-    <section className="apps-zone" aria-label={t(lang, "แอปในเครื่อง", "Local apps")}>
+    <section className="apps-zone" aria-label={t(lang, "แผนกแอปและคอมพิวเตอร์", "Workstation Division")}>
       <header className="apps-toolbar">
         <div>
-          <p className="nova-kicker">{t(lang, "AETHERFORGE Desktop Bridge", "AETHERFORGE Desktop Bridge")}</p>
-          <h2>{t(lang, "แอปในเครื่อง", "Local apps")}</h2>
-          <p>{t(lang, "เปิดเฉพาะแอปที่ติดตั้งและมีโปรโตคอลที่ใช้งานได้จากเบราว์เซอร์", "Launch only installed apps with a working browser protocol.")}</p>
+          <p className="nova-kicker">{t(lang, "WORKSTATION DIVISION", "WORKSTATION DIVISION")}</p>
+          <h2>{t(lang, "แผนกแอปและคอมพิวเตอร์", "Workstation & PC Link Division")}</h2>
+          <p>{t(lang, "แอปในเครื่อง 9 ตัวบน KAIZEN, NOVA PC Link และการควบคุมเปิดปิดจากระยะไกล", "Nine verified local apps on KAIZEN, NOVA PC Link, and remote open/close controls.")}</p>
         </div>
         <div className="apps-toolbar-actions">
           <label className="apps-search">

@@ -6,9 +6,13 @@ import { fetchPcLinkStatus } from "@/lib/pcLinkClient";
 import { applyUiTheme, UI_THEME_META, UI_THEMES } from "@/lib/uiTheme";
 import AetherforgeMark from "./AetherforgeMark";
 import BotAssistant, { type BotAssistantHandle } from "./BotAssistant";
+import EnterpriseOrgChart from "./EnterpriseOrgChart";
 import LocalAppsZone from "./LocalAppsZone";
 import PcLinkPanel from "./PcLinkPanel";
 import PcTelemetryHud from "./PcTelemetryHud";
+import ResearchDivision from "./ResearchDivision";
+import SummarySheet from "./SummarySheet";
+import ZeroErrorLog from "./ZeroErrorLog";
 import {
   AGENT_META,
   AGENT_ORDER,
@@ -34,6 +38,15 @@ import {
 } from "@/lib/pipeline";
 import { cleanBotName, loadBotPrefs, saveBotPrefs, type BotSpeed } from "@/lib/botVoice";
 import type { NovaMapIdea } from "@/lib/novaPersona";
+import type { DivisionId } from "@/lib/enterprise";
+import { FORGE_UNITS } from "@/lib/enterprise";
+import {
+  loadZeroErrorLog,
+  makeReplacement,
+  saveZeroErrorLog,
+  type ZeroErrorEntry,
+} from "@/lib/zeroError";
+import type { OpsEvent } from "@/lib/summarySheet";
 import { ASTRA_LABEL, isQuotaError, QuotaError, quotaPauseText } from "@/lib/quota";
 import {
   createEvolutionState,
@@ -130,7 +143,15 @@ export default function StudioApp() {
   const [syncNote, setSyncNote] = useState("");
   const [toast, setToast] = useState("");
   const [botName, setBotName] = useState("NOVA");
-  const [zone, setZone] = useState<"map" | "nova" | "apps">("map");
+  const [zone, setZone] = useState<DivisionId>("map");
+  const [auditLog, setAuditLog] = useState<ZeroErrorEntry[]>([]);
+  const [researchSeed, setResearchSeed] = useState("");
+  const [ops, setOps] = useState<OpsEvent[]>([]);
+  const [novaBusy, setNovaBusy] = useState(false);
+  const [researchBusy, setResearchBusy] = useState(false);
+  const [lastNovaAt, setLastNovaAt] = useState<number>();
+  const [lastResearchAt, setLastResearchAt] = useState<number>();
+  const forgeGeneration = useRef<Partial<Record<AgentId, number>>>({});
   const [mapName, setMapName] = useState("");
   const [refUrl, setRefUrl] = useState("");
   const [refImages, setRefImages] = useState<ReferenceImage[]>([]);
@@ -182,6 +203,7 @@ export default function StudioApp() {
     setEvolution(loadedEvolution);
     saveEvolution(loadedEvolution);
     setBotName(loadBotPrefs().name);
+    setAuditLog(loadZeroErrorLog());
     setHydrated(true);
   }, []);
 
@@ -210,6 +232,36 @@ export default function StudioApp() {
   }, [toast]);
 
   useEffect(() => {
+    let alive = true;
+    let last = "";
+    async function refreshPc() {
+      try {
+        const status = await fetchPcLinkStatus();
+        if (!alive) return;
+        const stamp = `${status.online ? "online" : "offline"}:${status.pcName || ""}:${status.runningApps.length}`;
+        if (stamp === last) return;
+        last = stamp;
+        recordOps({
+          division: "เชื่อมคอม",
+          action: status.pcName ? `สถานะ ${status.pcName}` : "สถานะคอมพิวเตอร์",
+          result: status.online ? `Online · ${status.runningApps.length} apps` : "Offline",
+        });
+      } catch {
+        if (!alive) return;
+        if (last === "error") return;
+        last = "error";
+        recordOps({ division: "เชื่อมคอม", action: "สถานะคอมพิวเตอร์", result: "Offline" });
+      }
+    }
+    void refreshPc();
+    const timer = window.setInterval(() => void refreshPc(), 4000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  useEffect(() => {
     if (!quotaPause?.until) {
       setQuotaLeft(quotaPause?.retryAfter ?? null);
       return;
@@ -234,6 +286,39 @@ export default function StudioApp() {
         pushEvent({ agent: event.agent, kind: "info", text: t(lang, STAGNANT_REPLACE_NOTE_TH, "Removed the stagnant agent and spawned a fresh replacement") });
       }
     }
+  }
+
+  function recordOps(event: Omit<OpsEvent, "id" | "at">) {
+    setOps((prev) => [{ ...event, id: `${Date.now()}-${Math.random()}`, at: Date.now() }, ...prev].slice(0, 80));
+  }
+
+  function recordAudit(entries: ZeroErrorEntry[]) {
+    if (!entries.length) return;
+    setAuditLog((prev) => {
+      const next = [...entries, ...prev].slice(0, 40);
+      saveZeroErrorLog(next);
+      return next;
+    });
+    for (const entry of entries) {
+      recordOps({
+        division: "ควบคุมคุณภาพ",
+        action: `${entry.terminated} -> ${entry.replacement}`,
+        result: entry.reason,
+      });
+    }
+  }
+
+  function replaceForgeAgent(agent: AgentId, reason: string) {
+    const generation = (forgeGeneration.current[agent] || 1);
+    forgeGeneration.current[agent] = generation + 1;
+    recordAudit([
+      makeReplacement({
+        division: "forge",
+        role: agent,
+        generation,
+        reason,
+      }),
+    ]);
   }
 
   function pushEvent(event: Omit<TimelineEvent, "id" | "at">) {
@@ -442,13 +527,12 @@ export default function StudioApp() {
                 planner: nextOutputs.planner?.json ?? null,
                 artist: nextOutputs.artist?.json ?? null,
               },
-              onRecover: (mode, reasons) => {
+              onRecover: (_mode, reasons) => {
+                replaceForgeAgent(agent, reasons.slice(0, 3).join(" · ") || "invalid_output");
                 pushEvent({
                   agent,
                   kind: "info",
-                  text: mode === "consult"
-                    ? t(lang, "ขอคำปรึกษาจากเพื่อนร่วมทีม แล้วบรีฟขั้นตอนนี้อีกครั้ง", "Consulted peer agents and re-briefed this step")
-                    : t(lang, "ถอนตัว · เปลี่ยนตัวใหม่แทน", "Exited and replaced the agent"),
+                  text: t(lang, "ถอนตัว · เปลี่ยนตัวใหม่แทนทันที", "Terminated the faulty agent and spawned a replacement"),
                 });
                 if (reasons.length) {
                   pushEvent({ agent, kind: "info", text: reasons.slice(0, 3).join(" · ") });
@@ -489,6 +573,7 @@ export default function StudioApp() {
               break;
             }
             const msg = err instanceof Error ? err.message : "live_failed";
+            replaceForgeAgent(agent, msg);
             setErrors((e) => [...e, `${AGENT_META[agent].titleTh}: ${msg}`]);
             setStatuses((s) => ({ ...s, [agent]: "error" }));
             if (AGENT_META[agent].critical) {
@@ -505,6 +590,7 @@ export default function StudioApp() {
         const watched = validateAgentOutput(agent, output, { reference: activeReference });
         if (!watched.ok) {
           const msg = t(lang, `ผลลัพธ์ของ ${AGENT_META[agent].titleTh} ไม่ผ่านการตรวจสอบ`, `${AGENT_META[agent].titleEn} output failed validation`);
+          replaceForgeAgent(agent, watched.reasons.join(" · ") || "invalid_output");
           setErrors((e) => [...e, msg]);
           setStatuses((s) => ({ ...s, [agent]: "error" }));
           pushEvent({ agent, kind: "error", text: `${msg} · ${watched.reasons.join(" · ")}` });
@@ -914,7 +1000,7 @@ export default function StudioApp() {
           <AetherforgeMark />
           <div className="brand-copy">
             <strong>AETHERFORGE</strong>
-            <small>AI World Studio · 3026</small>
+            <small>AI Enterprise · Live Divisions</small>
           </div>
         </div>
         <div className="topbar-actions">
@@ -945,26 +1031,34 @@ export default function StudioApp() {
             className={`connect-pill ${studioConnected ? "on" : ""}`}
             type="button"
             onClick={() => void speakConnect()}
+            aria-label={t(lang, "เชื่อมต่อ Roblox Studio", "Connect Roblox Studio")}
           >
             <i />
             {studioConnected && uploadedMap
               ? t(lang, `เชื่อมต่อแล้ว · ${uploadedMap.fileName}`, `Connected · ${uploadedMap.fileName}`)
-              : t(lang, "เชื่อมต่อ Roblox Studio", "Connect Roblox Studio")}
+              : (
+                <>
+                  <span className="connect-full">{t(lang, "เชื่อมต่อ Roblox Studio", "Connect Roblox Studio")}</span>
+                  <span className="connect-short">{t(lang, "เชื่อมต่อ", "Connect")}</span>
+                </>
+              )}
           </button>
         </div>
       </header>
 
       <PcTelemetryHud lang={lang} onOpenSetup={() => setZone("apps")} />
 
-      <nav className="zone-switch" aria-label={t(lang, "สลับโซนทำงาน", "Switch workspace zone")}>
+      <EnterpriseOrgChart lang={lang} active={zone} onOpen={setZone} />
+
+      <nav className="zone-switch" aria-label={t(lang, "สลับแผนกบริษัท", "Switch corporation division")}>
         <button
           type="button"
           className={zone === "map" ? "on" : ""}
           aria-pressed={zone === "map"}
           onClick={() => setZone("map")}
         >
-          <b>{t(lang, "โซนสร้างแมพ", "Map Studio")}</b>
-          <span>{t(lang, "ไฟล์ แนวทาง ทีม AI และพรีวิว 3D", "Files, direction, AI team, and 3D preview")}</span>
+          <b>{t(lang, "🎮 แผนกสร้างเกม", "🎮 Game Forge")}</b>
+          <span>{t(lang, "Roblox Studio ไฟล์ แนวทาง และทีมผลิต", "Roblox Studio files, direction, and production team")}</span>
         </button>
         <button
           type="button"
@@ -972,8 +1066,17 @@ export default function StudioApp() {
           aria-pressed={zone === "nova"}
           onClick={() => setZone("nova")}
         >
-          <b>{t(lang, "คุยกับ NOVA", "NOVA AI")}</b>
-          <span>{t(lang, "คุยข้อความและเสียงแบบต่อเนื่อง", "Text chat and live voice")}</span>
+          <b>{t(lang, "💬 แผนก AI พูดคุย", "💬 NOVA Companion")}</b>
+          <span>{t(lang, "คุยเล่น ปรึกษา และสั่งงานด้วยเสียง", "Casual talk, advice, and voice commands")}</span>
+        </button>
+        <button
+          type="button"
+          className={zone === "research" ? "on" : ""}
+          aria-pressed={zone === "research"}
+          onClick={() => setZone("research")}
+        >
+          <b>{t(lang, "🔎 แผนก AI ค้นหาข้อมูล", "🔎 Deep Search")}</b>
+          <span>{t(lang, "ค้นเว็บลึก ตรวจแหล่ง และสรุปคำตอบ", "Deep web research, source checks, and answers")}</span>
         </button>
         <button
           type="button"
@@ -981,20 +1084,35 @@ export default function StudioApp() {
           aria-pressed={zone === "apps"}
           onClick={() => setZone("apps")}
         >
-          <b>{t(lang, "แอปในเครื่อง", "Apps")}</b>
-          <span>{t(lang, "เปิดโปรแกรมบนเครื่องด้วยโปรโตคอล", "Launch installed desktop apps")}</span>
+          <b>{t(lang, "💻 แผนกแอปและคอมพิวเตอร์", "💻 Workstation")}</b>
+          <span>{t(lang, "แอปในเครื่อง PC Link และสถานะฮาร์ดแวร์", "Local apps, PC Link, and hardware telemetry")}</span>
+        </button>
+        <button
+          type="button"
+          className={zone === "sheet" ? "on" : ""}
+          aria-pressed={zone === "sheet"}
+          onClick={() => setZone("sheet")}
+        >
+          <b>{t(lang, "📊 ชีตสรุปเรียลไทม์", "📊 Summary Sheet")}</b>
+          <span>{t(lang, "ตารางสดของทุกแผนก ตัวแทน และคอมพิวเตอร์", "Live sheet of every division, agent, and PC")}</span>
         </button>
       </nav>
 
       <nav className="mobile-dock" aria-label={t(lang, "เมนูมือถือ", "Mobile navigation")}>
         <button type="button" className={zone === "map" ? "on" : ""} onClick={() => setZone("map")}>
-          {t(lang, "สร้างแมพ", "Map")}
+          {t(lang, "สร้างเกม", "Forge")}
         </button>
         <button type="button" className={zone === "nova" ? "on" : ""} onClick={() => setZone("nova")}>
-          NOVA
+          {t(lang, "พูดคุย", "NOVA")}
+        </button>
+        <button type="button" className={zone === "research" ? "on" : ""} onClick={() => setZone("research")}>
+          {t(lang, "ค้นหา", "Search")}
         </button>
         <button type="button" className={zone === "apps" ? "on" : ""} onClick={() => setZone("apps")}>
-          {t(lang, "แอปคอม", "PC apps")}
+          {t(lang, "คอม", "PC")}
+        </button>
+        <button type="button" className={zone === "sheet" ? "on" : ""} onClick={() => setZone("sheet")}>
+          {t(lang, "ชีต", "Sheet")}
         </button>
       </nav>
 
@@ -1203,6 +1321,18 @@ export default function StudioApp() {
         </section>
 
         <section className="zone zone-pipeline" aria-label={t(lang, "ทีม AI", "AI team")}>
+          <div className="forge-units">
+            <p className="nova-kicker">{t(lang, "GAME FORGE DIVISION", "GAME FORGE DIVISION")}</p>
+            <h3>{t(lang, "หน่วยผลิตเกมเฉพาะทาง", "Specialized game-dev units")}</h3>
+            <ul>
+              {FORGE_UNITS.map((unit) => (
+                <li key={unit.id}>
+                  <b>{lang === "th" ? unit.titleTh : unit.titleEn}</b>
+                  <em className="astra-badge">{t(lang, "Grok + GPT 6.3 Astra", "Grok + GPT 6.3 Astra")}</em>
+                </li>
+              ))}
+            </ul>
+          </div>
           <ol className="pipeline role-pipeline">
             {AGENT_ORDER.map((id) => {
               const meta = AGENT_META[id];
@@ -1211,7 +1341,7 @@ export default function StudioApp() {
                 <li key={id} className={`${status === "running" || status === "waiting" ? "active" : ""} ${selected === id ? "selected" : ""}`}>
                   <button type="button" onClick={() => setSelected(id)}>
                     <span>{lang === "th" ? meta.titleTh : meta.titleEn}</span>
-                    <em className={`studio-badge ${meta.studio}`}>{meta.studio === "grok" ? "Grok" : "Codex"}</em>
+                    <em className={`studio-badge ${meta.studio}`}>{t(lang, "Grok + Astra", "Grok + Astra")}</em>
                     <em className="role-version">{versionLabel(evolution[id])}</em>
                     <em className="quota-tag">{meta.critical ? t(lang, "สำคัญ", "Critical") : t(lang, "ไม่ใช้โควต้า · งานเสริม", "No quota · supporting")}</em>
                   </button>
@@ -1223,7 +1353,7 @@ export default function StudioApp() {
             <div className="role-detail">
               <header>
                 <strong>{lang === "th" ? selectedMeta.titleTh : selectedMeta.titleEn}</strong>
-                <em className={`studio-badge ${selectedMeta.studio}`}>{selectedMeta.studio === "grok" ? "Grok" : "Codex"}</em>
+                <em className={`studio-badge ${selectedMeta.studio}`}>{t(lang, "Grok + GPT 6.3 Astra", "Grok + GPT 6.3 Astra")}</em>
               </header>
               <p>{lang === "th" ? selectedMeta.roleTh : selectedMeta.roleEn}</p>
               <p className="evolution-summary">
@@ -1347,10 +1477,11 @@ export default function StudioApp() {
             <p className="support-note">{t(lang, "ไม่ใช้โควต้า · งานเสริม — แพ็กไฟล์ XML/binary ในเครื่อง", "No quota · supporting task — local XML/binary packaging")}</p>
           ) : null}
           {syncNote ? <p className="sync-note">{syncNote}</p> : null}
+          <ZeroErrorLog lang={lang} entries={auditLog} />
         </section>
       </main>
 
-      <section className={`nova-studio${zone === "nova" ? "" : " is-hidden"}`} aria-label={t(lang, "โซนคุยกับ NOVA", "NOVA chat and voice")}>
+      <section className={`nova-studio${zone === "nova" ? "" : " is-hidden"}`} aria-label={t(lang, "แผนก AI พูดคุย", "NOVA Companion Division")}>
         <BotAssistant
           ref={botRef}
           lang={lang}
@@ -1368,11 +1499,55 @@ export default function StudioApp() {
           onMapName={(name) => setMapName(name)}
           onSendMapIdea={sendMapIdea}
           onSwitchZone={(next) => setZone(next)}
+          onResearch={(query) => {
+            setResearchSeed(query);
+            setZone("research");
+          }}
+          onAudit={recordAudit}
+          onActivity={(event) => {
+            setNovaBusy(Boolean(event.busy));
+            if (event.busy || event.result === "ready" || event.result === "working") return;
+            setLastNovaAt(Date.now());
+            recordOps({ division: "พูดคุย", action: event.action, result: event.result });
+          }}
+        />
+        <ZeroErrorLog lang={lang} entries={auditLog.filter((entry) => entry.division === "nova" || entry.division === "forge")} />
+      </section>
+
+      <section className={`research-studio${zone === "research" ? "" : " is-hidden"}`} aria-label={t(lang, "แผนก AI ค้นหาข้อมูล", "Deep Search Division")}>
+        <ResearchDivision
+          lang={lang}
+          settings={settings}
+          seedQuery={researchSeed}
+          onAudit={recordAudit}
+          onActivity={(event) => {
+            setResearchBusy(Boolean(event.busy));
+            if (event.busy || event.result === "working") return;
+            setLastResearchAt(Date.now());
+            recordOps({ division: "ค้นหาข้อมูล", action: event.action, result: event.result });
+          }}
         />
       </section>
 
-      <section className={`apps-studio${zone === "apps" ? "" : " is-hidden"}`} aria-label={t(lang, "แอปในเครื่อง", "Local apps")}>
+      <section className={`apps-studio${zone === "apps" ? "" : " is-hidden"}`} aria-label={t(lang, "แผนกแอปและคอมพิวเตอร์", "Workstation Division")}>
         <LocalAppsZone lang={lang} />
+      </section>
+
+      <section className={`sheet-studio${zone === "sheet" ? "" : " is-hidden"}`} aria-label={t(lang, "ชีตสรุปเรียลไทม์", "Real-Time Summary Sheet")}>
+        <SummarySheet
+          lang={lang}
+          statuses={statuses}
+          outputs={outputs}
+          evolution={evolution}
+          audit={auditLog}
+          timeline={timeline}
+          ops={ops}
+          quotaAgent={quotaPause?.agent ?? null}
+          novaBusy={novaBusy}
+          researchBusy={researchBusy}
+          lastNovaAt={lastNovaAt}
+          lastResearchAt={lastResearchAt}
+        />
       </section>
 
       {artifacts && zone === "map" ? (
@@ -1696,13 +1871,13 @@ function SettingsModal({
             type="button"
             onClick={() => setDraft(applyGrokCodexCoop(draft))}
           >
-            {t(lang, "Grok + Codex Co-op", "Grok + Codex Co-op")}
+            {t(lang, "Grok + GPT 6.3 Astra Co-op", "Grok + GPT 6.3 Astra Co-op")}
           </button>
           <p className="muted">
             {t(
               lang,
-              "โหมดเริ่มต้น: Grok รับผู้กำกับ วางผัง ฉาก 3D แสง และทดสอบการเล่น · Codex รับสร้างแมพ ปั้นโมเดล Blender 5.3 แอนิเมชั่น สคริปต์ หาบัค แก้บัค และแพ็กไฟล์",
-              "Default mode: Grok handles direction, layout, 3D art, lighting, and playtest. Codex handles building, Blender 5.3 sculpting, animation, scripts, bug hunting, fixes, and packaging.",
+              "ทุกขั้นมี Grok และ GPT 6.3 Astra ร่วมงาน ถ้าโควต้าเต็มจะหยุดงานสำคัญทันทีและไม่ลดรุ่นโมเดล",
+              "Every stage is co-piloted by Grok and GPT 6.3 Astra. If quota is exhausted, critical builds pause without downgrading the model.",
             )}
           </p>
           <label>

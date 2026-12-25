@@ -22,6 +22,7 @@ import {
   type NovaSource,
 } from "@/lib/novaSearch";
 import { bangkokDateReply, bangkokTimeReply, parseNovaCommand } from "@/lib/novaCommands";
+import { runResearchDivision } from "@/lib/researchServer";
 import { privateJson } from "@/lib/requireViewer";
 import type { Lang } from "@/lib/types";
 
@@ -57,6 +58,7 @@ type Body = {
   model?: string;
   apiKey?: string;
   baseUrl?: string;
+  division?: string;
 };
 
 export async function POST(req: NextRequest) {
@@ -113,6 +115,19 @@ async function handleNovaChat(req: NextRequest) {
       sources: [],
       liveSearch: false,
       googleSearchUrl: googleSearchUrl(lastUser),
+    });
+  }
+  if (body.division === "research") {
+    const research = await runResearchDivision({
+      query: lastUser,
+      lang,
+      searchKeys: collectSearchKeys(body),
+    });
+    return privateJson({
+      ...research,
+      mapIdea: null,
+      source: "fallback",
+      brain,
     });
   }
   const liveSearch = body.liveSearch !== false || command?.type === "search";

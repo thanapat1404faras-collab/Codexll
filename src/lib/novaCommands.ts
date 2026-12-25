@@ -1,7 +1,7 @@
 import { LOCAL_APPS, type LocalApp } from "./localApps";
 import { normalizeSpeech } from "./botVoice";
 
-export type NovaZone = "map" | "nova" | "apps";
+export type NovaZone = "map" | "nova" | "research" | "apps" | "sheet";
 
 export type NovaCommand =
   | { type: "app"; app: LocalApp }
@@ -40,14 +40,20 @@ export function parseNovaCommand(text: string): NovaCommand | null {
   if (/(กี่โมง|เวลาเท่าไหร่|ตอนนี้กี่โมง|what time|current time)/i.test(clean)) return { type: "time" };
   if (/(วันนี้วันอะไร|วันที่เท่าไหร่|วันนี้วันที่|what day|today'?s date)/i.test(clean)) return { type: "date" };
 
-  if (/(ไปโซนสร้างแมพ|เปิดโซนสร้างแมพ|ไปหน้าสร้างแมพ|open map (studio|builder)|go to map)/i.test(clean)) {
+  if (/(ไปโซนสร้างแมพ|เปิดโซนสร้างแมพ|ไปหน้าสร้างแมพ|ไปแผนกสร้างเกม|เปิดแผนกสร้างเกม|open map (studio|builder)|go to map|game forge)/i.test(clean)) {
     return { type: "zone", zone: "map" };
   }
-  if (/(ไปคุยกับ nova|เปิดหน้าคุย|ไปโซน nova|open nova|go to nova)/i.test(speech) || /ไปคุยกับ\s*nova/i.test(clean)) {
+  if (/(ไปคุยกับ nova|เปิดหน้าคุย|ไปโซน nova|ไปแผนกพูดคุย|ไปแผนก AI พูดคุย|open nova|go to nova)/i.test(speech) || /ไปคุยกับ\s*nova/i.test(clean)) {
     return { type: "zone", zone: "nova" };
   }
-  if (/(เปิดหน้าแอป|ไปแอปในเครื่อง|เปิดโซนแอป|open apps|go to apps)/i.test(clean)) {
+  if (/(ไปแผนกค้นหาข้อมูล|เปิดแผนกค้นหา|ไปโซนค้นหา|deep search|go to research|open research)/i.test(clean)) {
+    return { type: "zone", zone: "research" };
+  }
+  if (/(เปิดหน้าแอป|ไปแอปในเครื่อง|เปิดโซนแอป|ไปแผนกแอป|ไปแผนกคอมพิวเตอร์|open apps|go to apps)/i.test(clean)) {
     return { type: "zone", zone: "apps" };
+  }
+  if (/(ไปชีตสรุป|เปิดชีตสรุป|ชีตสรุปเรียลไทม์|summary sheet|open summary|go to sheet)/i.test(clean)) {
+    return { type: "zone", zone: "sheet" };
   }
 
   if (/(คอมเปิดอะไรอยู่|เช็กแอปที่เปิดอยู่|เช็คแอปที่เปิดอยู่|แอปที่เปิดอยู่|what(?:'s| is) open|running apps)/i.test(clean)) {
@@ -123,10 +129,14 @@ export function zoneSwitchedReply(zone: NovaZone, lang: "th" | "en") {
   if (lang === "en") {
     if (zone === "map") return "Switched to Map Studio.";
     if (zone === "apps") return "Opened the Apps page.";
+    if (zone === "research") return "Opened Deep Search.";
+    if (zone === "sheet") return "Opened the real-time summary sheet.";
     return "I'm right here.";
   }
   if (zone === "map") return "ไปโซนสร้างแมพให้แล้วนะ";
   if (zone === "apps") return "เปิดหน้าแอปให้แล้วนะ";
+  if (zone === "research") return "ไปแผนกค้นหาข้อมูลให้แล้วนะ";
+  if (zone === "sheet") return "เปิดชีตสรุปเรียลไทม์ให้แล้วนะ";
   return "อยู่หน้าคุยแล้วนะ";
 }
 

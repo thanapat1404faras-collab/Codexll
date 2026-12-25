@@ -1,0 +1,92 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { AGENT_ORDER, defaultSettings } from "../src/lib/catalog.ts";
+import { createEvolutionState } from "../src/lib/evolution.ts";
+import { parseNovaCommand, zoneSwitchedReply } from "../src/lib/novaCommands.ts";
+import {
+  bangkokStamp,
+  buildActivityRows,
+  buildPcRows,
+  buildRosterRows,
+  filterRows,
+  toCsv,
+} from "../src/lib/summarySheet.ts";
+import type { AgentId, NodeStatus } from "../src/lib/types.ts";
+
+const idle = Object.fromEntries(AGENT_ORDER.map((id) => [id, "idle"])) as Record<AgentId, NodeStatus>;
+
+test("summary sheet builds roster, activity, PC rows, and CSV", () => {
+  const roster = buildRosterRows({
+    lang: "th",
+    statuses: { ...idle, director: "running" },
+    outputs: {},
+    evolution: createEvolutionState(),
+    audit: [],
+  });
+  assert.ok(roster.length >= AGENT_ORDER.length + 4);
+  assert.equal(roster[0]?.status, "Working");
+  assert.equal(roster[0]?.errorCount, 0);
+  assert.equal(roster[0]?.copilot, "Grok + GPT 6.3 Astra");
+
+  const activity = buildActivityRows({
+    timeline: [{ id: "1", at: Date.now(), agent: "director", kind: "info", text: "เริ่มทำงาน" }],
+    audit: [
+      {
+        id: "a1",
+        at: Date.now(),
+        division: "forge",
+        role: "vfx",
+        terminated: "vfx-Agent-01 [TERMINATED]",
+        replacement: "vfx-Agent-02 [ACTIVE]",
+        reason: "refusal",
+      },
+    ],
+    ops: [{ id: "o1", at: Date.now(), division: "พูดคุย", action: "คุยกับ NOVA", result: "ok" }],
+  });
+  assert.equal(activity.length, 3);
+  assert.ok(activity.some((row) => row.division === "ควบคุมคุณภาพ"));
+
+  const pc = buildPcRows({
+    pairCode: "",
+    deviceToken: "",
+    online: false,
+    pcName: "",
+    lastSeen: 0,
+    runningApps: [],
+    installedApps: [],
+    results: [],
+    telemetry: {
+      cpuPct: 0,
+      gpuPct: 0,
+      gpuTempC: 0,
+      gpuVramUsedMb: 0,
+      gpuVramTotalMb: 0,
+      gpuName: "",
+      ramUsedGb: 0,
+      ramTotalGb: 0,
+      ramPct: 0,
+      diskUsedPct: 0,
+      diskFreeGb: 0,
+      netDownMbps: 0,
+      netUpMbps: 0,
+      pingMs: 0,
+      uptimeSec: 0,
+      batteryPct: 0,
+      batteryCharging: false,
+    },
+  });
+  assert.equal(pc[0]?.online, "Offline");
+  assert.equal(pc[0]?.cpu, "—");
+  assert.equal(pc[0]?.hostname, "—");
+
+  const csv = toCsv(["Division", "Role"], [["สร้างเกม", "Planner, Lead"]]);
+  assert.match(csv, /"Planner, Lead"/);
+  assert.match(bangkokStamp(Date.now()), /\d{2}\/\d{2}\/\d{4}/);
+  assert.equal(filterRows(roster, "director", "all", "division").some((row) => row.agentId === "director"), true);
+  assert.equal(defaultSettings().uiTheme, "obsidian");
+});
+
+test("NOVA can open the real-time summary sheet", () => {
+  assert.deepEqual(parseNovaCommand("ไปชีตสรุป"), { type: "zone", zone: "sheet" });
+  assert.equal(zoneSwitchedReply("sheet", "th"), "เปิดชีตสรุปเรียลไทม์ให้แล้วนะ");
+});

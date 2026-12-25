@@ -13,7 +13,7 @@ export const viewport: Viewport = {
 export const metadata: Metadata = {
   title: "AETHERFORGE",
   description:
-    "แดชบอร์ดหลายเอเจนต์สำหรับออกแบบแมพ โมเดล VFX และสคริปต์ Luau ใน Roblox Studio",
+    "บริษัท AI สำหรับสร้างเกม Roblox คุยกับ NOVA ค้นหาข้อมูล เชื่อมคอมพิวเตอร์ และชีตสรุปเรียลไทม์",
   applicationName: "AETHERFORGE",
   manifest: "/manifest.webmanifest",
   appleWebApp: {

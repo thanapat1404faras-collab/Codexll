@@ -59,7 +59,7 @@ test("quota errors stay quota errors and are not treated as replaceable stalls",
   assert.equal(shouldReplaceRole(new Error("429")), false);
   assert.equal(shouldReplaceRole(new Error("role_timeout")), true);
   assert.equal(shouldReplaceRole(null, { ok: false, reasons: ["สรุปว่าง"] }), true);
-  assert.equal(replacementNote(1, "th"), "ขอคำปรึกษาจากเพื่อนร่วมทีม · ผ่านการตรวจสอบ");
+  assert.equal(replacementNote(1, "th"), "ถอนตัว · เปลี่ยนตัวใหม่แทน · ผ่านการตรวจสอบ");
   assert.equal(replacementNote(2, "th"), "ถอนตัว · เปลี่ยนตัวใหม่แทน · ผ่านการตรวจสอบ");
 });
 
@@ -88,7 +88,7 @@ test("replaces a failed role up to two times and keeps quota errors paused", asy
     },
   });
   assert.equal(calls, 3);
-  assert.deepEqual(recovered, ["consult", "replace"]);
+  assert.deepEqual(recovered, ["replace", "replace"]);
   assert.equal(result.replacements, 2);
   assert.equal(result.recovery, "replace");
   assert.match(result.summary, /ถอนตัว · เปลี่ยนตัวใหม่แทน/);

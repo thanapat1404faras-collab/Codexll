@@ -92,7 +92,7 @@ export async function runWithWatchdog<T extends Pick<AgentOutput, "summary" | "j
   let lastReasons: string[] = [];
   let lastError: unknown = null;
   for (let attempt = 0; attempt <= MAX_REPLACEMENTS; attempt += 1) {
-    const mode = attempt === 0 ? "original" : attempt === 1 ? "consult" : "replace";
+    const mode = attempt === 0 ? "original" : "replace";
     if (mode !== "original") opts.onRecover?.(mode, lastReasons);
     try {
       const output = await opts.execute(attempt, mode);
@@ -122,7 +122,7 @@ export async function runWithWatchdog<T extends Pick<AgentOutput, "summary" | "j
 }
 
 export function replacementNote(replacement: number, lang: Lang) {
-  if (replacement <= 1) return recoveryNoteFor("consult", lang);
+  void replacement;
   return recoveryNoteFor("replace", lang);
 }
 

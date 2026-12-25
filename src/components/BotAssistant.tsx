@@ -6,7 +6,7 @@ import NovaMarkdown from "./NovaMarkdown";
 import { keyForProvider, t } from "@/lib/catalog";
 import { resolveProvider } from "@/lib/pipeline";
 import { callNovaChat } from "@/lib/novaChatClient";
-import { detectNovaLang, stripMapIdea, type NovaMapIdea, type NovaTurn } from "@/lib/novaPersona";
+import { detectNovaLang, novaFallbackReply, stripMapIdea, type NovaMapIdea, type NovaTurn } from "@/lib/novaPersona";
 import type { NovaSource } from "@/lib/novaSearchShared";
 import {
   cleanBotName,
@@ -19,7 +19,6 @@ import {
   stripSpokenMapName,
   type BotPrefs,
   type BotVoiceId,
-  type NovaBrainMode as PrefBrainMode,
 } from "@/lib/botVoice";
 import { splitSpeechChunks } from "@/lib/ttsText";
 import { launchLocalApp } from "@/lib/localApps";
@@ -35,6 +34,7 @@ import {
   type NovaZone,
 } from "@/lib/novaCommands";
 import { fetchPcLinkStatus, runPcLinkCommand } from "@/lib/pcLinkClient";
+import { looksFaultyReply, makeReplacement, type ZeroErrorEntry } from "@/lib/zeroError";
 import type { AppSettings, Lang } from "@/lib/types";
 
 type ChatMessage = {
@@ -73,6 +73,9 @@ type Props = {
   onConnectCommand: () => Promise<string>;
   onSendMapIdea: (idea: NovaMapIdea) => void;
   onSwitchZone?: (zone: NovaZone) => void;
+  onResearch?: (query: string) => void;
+  onAudit?: (entries: ZeroErrorEntry[]) => void;
+  onActivity?: (event: { action: string; result: string; busy?: boolean }) => void;
 };
 
 export type BotAssistantHandle = {
@@ -96,6 +99,9 @@ const BotAssistant = forwardRef<BotAssistantHandle, Props>(function BotAssistant
     onConnectCommand,
     onSendMapIdea,
     onSwitchZone,
+    onResearch,
+    onAudit,
+    onActivity,
   },
   ref,
 ) {
@@ -377,6 +383,7 @@ const BotAssistant = forwardRef<BotAssistantHandle, Props>(function BotAssistant
     setMessages(nextMessages);
     setMood("thinking");
     setStatus(t(langRef.current, `${nameRef.current} กำลังคิด...`, `${nameRef.current} is thinking...`));
+    onActivity?.({ action: clean.slice(0, 120), result: "working", busy: true });
 
     try {
       if (isConnectCommand(clean)) {
@@ -402,6 +409,14 @@ const BotAssistant = forwardRef<BotAssistantHandle, Props>(function BotAssistant
       if (command?.type === "zone") {
         onSwitchZone?.(command.zone);
         await reply(zoneSwitchedReply(command.zone, turnLangNow), true);
+        return;
+      }
+      if (command?.type === "search") {
+        onResearch?.(command.query);
+        await reply(
+          t(turnLangNow, "ส่งคำค้นไปแผนกค้นหาข้อมูลแล้ว", "Sent that search to Deep Search."),
+          true,
+        );
         return;
       }
       if (command?.type === "time") {
@@ -438,7 +453,7 @@ const BotAssistant = forwardRef<BotAssistantHandle, Props>(function BotAssistant
         lang: turnLang,
         config: resolveProvider(settingsNow, "director"),
         brain: prefsRef.current.brainMode,
-        liveSearch: command?.type === "search" ? true : prefsRef.current.liveSearch,
+        liveSearch: false,
         keys: settingsNow.demoForced
           ? { gemini: "", openai: "", grok: "" }
           : {
@@ -455,11 +470,35 @@ const BotAssistant = forwardRef<BotAssistantHandle, Props>(function BotAssistant
             },
       });
       if (gen !== converseGen.current) return;
-      await reply(stripMapIdea(result.reply), true, result.mapIdea, result.sources, result.brainsUsed, result.googleSearchUrl);
+      let spoken = stripMapIdea(result.reply);
+      const fault = looksFaultyReply(spoken);
+      if (fault) {
+        onAudit?.([
+          makeReplacement({
+            division: "nova",
+            role: "NOVA",
+            generation: 1,
+            reason: fault,
+          }),
+        ]);
+        const retry = novaFallbackReply({
+          botName: nameRef.current,
+          lang: turnLang,
+          messages: history,
+          mapContext: {
+            fileName: mapRef.current.mapFileName,
+            mapName: mapRef.current.mapName,
+          },
+        });
+        spoken = stripMapIdea(retry.reply);
+      }
+      await reply(spoken, true, result.mapIdea);
+      onActivity?.({ action: clean.slice(0, 120), result: spoken.slice(0, 160), busy: false });
     } finally {
       if (gen === converseGen.current) {
         busyRef.current = false;
         resumeListening();
+        onActivity?.({ action: clean.slice(0, 120), result: "ready", busy: false });
       }
     }
   }
@@ -892,45 +931,15 @@ const BotAssistant = forwardRef<BotAssistantHandle, Props>(function BotAssistant
         <header className="nova-thread-bar">
           <div>
             <strong>{botName}</strong>
-            <span>{t(lang, "สตูดิโอสนทนา", "Conversation studio")}</span>
+            <span>{t(lang, "แผนก AI พูดคุย", "NOVA Companion Division")}</span>
           </div>
           <button type="button" className="pill" onClick={startNewChat}>
             {t(lang, "เริ่มบทสนทนาใหม่ (New Chat)", "New Chat")}
           </button>
         </header>
-        <div className="nova-brain-bar">
-          {(
-            [
-              ["fusion", t(lang, "Tri-Core Fusion", "Tri-Core Fusion"), "Tri-Core Fusion (Google + GPT + Grok)"],
-              ["google", t(lang, "Google", "Google"), "Google (Gemini + Live Search)"],
-              ["gpt", "GPT", "GPT (OpenAI)"],
-              ["grok", "Grok", "Grok (xAI)"],
-            ] as [PrefBrainMode, string, string][]
-          ).map(([mode, label, title]) => (
-            <button
-              key={mode}
-              type="button"
-              title={title}
-              aria-label={title}
-              className={`pill ${prefs.brainMode === mode ? "on" : ""}`}
-              onClick={() =>
-                updatePrefs({
-                  brainMode: mode,
-                  liveSearch: mode === "fusion" || mode === "google" ? true : prefs.liveSearch,
-                })
-              }
-            >
-              {label}
-            </button>
-          ))}
-          <button
-            type="button"
-            className={`pill ${prefs.liveSearch ? "on" : ""}`}
-            onClick={() => updatePrefs({ liveSearch: !prefs.liveSearch })}
-          >
-            {t(lang, "ค้นเว็บสด", "Live search")}
-          </button>
-        </div>
+        <p className="nova-companion-note">
+          {t(lang, "แผนกนี้คุยเล่น ปรึกษา และรับคำสั่งเสียงเท่านั้น ค้นหาข้อมูลอยู่ที่แผนกค้นหา", "This division is for conversation, advice, and voice commands. Research lives in Deep Search.")}
+        </p>
 
         <div className="nova-thread" ref={threadRef} aria-live="polite">
           {messages.map((message) => (
@@ -944,25 +953,6 @@ const BotAssistant = forwardRef<BotAssistantHandle, Props>(function BotAssistant
                 ) : null}
               </header>
               {message.role === "assistant" ? <NovaMarkdown text={message.text} /> : <p>{message.text}</p>}
-              {message.sources?.length ? (
-                <div className="nova-sources">
-                  {message.sources.map((source) => (
-                    <a key={source.url} className="nova-source-chip" href={source.url} target="_blank" rel="noreferrer">
-                      {source.title}
-                    </a>
-                  ))}
-                  {message.googleSearchUrl ? (
-                    <a className="nova-source-chip google" href={message.googleSearchUrl} target="_blank" rel="noreferrer">
-                      {t(lang, "ค้นต่อใน Google", "Search Google")}
-                    </a>
-                  ) : null}
-                </div>
-              ) : null}
-              {message.brainsUsed?.length ? (
-                <p className="nova-brain-used">
-                  {t(lang, "สมองที่ใช้", "Brains used")}: {message.brainsUsed.join(" + ")}
-                </p>
-              ) : null}
               {message.mapIdea ? (
                 <button
                   type="button"
