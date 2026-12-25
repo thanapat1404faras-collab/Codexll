@@ -1,18 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
+import { allowRequest, readJsonLimited } from "@/lib/netGuard";
 
 export const runtime = "nodejs";
 
-const hits = new Map<string, { count: number; start: number }>();
-
 export async function POST(req: NextRequest) {
-  const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
-  if (!allow(ip)) return NextResponse.json({ error: "rate_limited" }, { status: 429 });
+  if (!allowRequest("threed", 8)) return NextResponse.json({ error: "rate_limited" }, { status: 429 });
 
   let body: { vendor?: string; apiKey?: string; prompt?: string };
   try {
-    body = (await req.json()) as typeof body;
-  } catch {
-    return NextResponse.json({ error: "invalid_json" }, { status: 400 });
+    body = await readJsonLimited<typeof body>(req, 8_000);
+  } catch (err) {
+    const tooLarge = err instanceof Error && err.message === "payload_too_large";
+    return NextResponse.json({ error: tooLarge ? "payload_too_large" : "invalid_json" }, { status: tooLarge ? 413 : 400 });
   }
 
   const vendor = body.vendor === "tripo" ? "tripo" : body.vendor === "meshy" ? "meshy" : "";
@@ -117,15 +116,4 @@ async function pollTripo(id: string, apiKey: string) {
 
 function wait(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function allow(ip: string) {
-  const now = Date.now();
-  const cur = hits.get(ip);
-  if (!cur || now - cur.start > 60_000) {
-    hits.set(ip, { count: 1, start: now });
-    return true;
-  }
-  cur.count += 1;
-  return cur.count <= 8;
 }
