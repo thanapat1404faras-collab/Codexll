@@ -27,16 +27,27 @@ import {
   summarizeLive,
 } from "@/lib/pipeline";
 import { cleanBotName, loadBotPrefs, saveBotPrefs, type BotSpeed } from "@/lib/botVoice";
-import { ASTRA_LABEL, isQuotaError } from "@/lib/quota";
+import { ASTRA_LABEL, isQuotaError, QuotaError } from "@/lib/quota";
+import {
+  createEvolutionState,
+  evolveAfterBuild,
+  evolutionHandoff,
+  evolutionPromptLine,
+  STAGNANT_REPLACE_NOTE_TH,
+  versionLabel,
+  type AgentEvolutionState,
+} from "@/lib/evolution";
+import { deriveMapName, normalizeReferenceFocus, REFERENCE_FOCUS_CHIPS, referencePromptLine } from "@/lib/reference";
+import { fileToDataUrl, pullReference, type ReferenceImage } from "@/lib/referenceClient";
 import {
   autonomousSystemPrompt,
+  consultSystemPrompt,
   expandBrief,
-  replacementNote,
   runWithWatchdog,
   stricterSystemPrompt,
   validateAgentOutput,
 } from "@/lib/watchdog";
-import { loadSettings, readCache, saveSettings, writeCache } from "@/lib/storage";
+import { loadEvolution, loadSettings, readCache, saveEvolution, saveSettings, writeCache } from "@/lib/storage";
 import {
   isPickerAbort,
   isPickerGestureError,
@@ -62,6 +73,7 @@ import type {
   NodeStatus,
   ProviderConfig,
   ProviderId,
+  ReferenceBlueprint,
   TimelineEvent,
   Lang,
   TokenMode,
@@ -109,6 +121,18 @@ export default function StudioApp() {
   const [toast, setToast] = useState("");
   const [botName, setBotName] = useState("NOVA");
   const [mapName, setMapName] = useState("");
+  const [refUrl, setRefUrl] = useState("");
+  const [refImages, setRefImages] = useState<ReferenceImage[]>([]);
+  const [reference, setReference] = useState<ReferenceBlueprint | null>(null);
+  const [refTitle, setRefTitle] = useState("");
+  const [refThumb, setRefThumb] = useState("");
+  const [refNote, setRefNote] = useState("");
+  const [refBusy, setRefBusy] = useState(false);
+  const [refFocusText, setRefFocusText] = useState("");
+  const [refFocusChips, setRefFocusChips] = useState<string[]>([]);
+  const [evolution, setEvolution] = useState<AgentEvolutionState>(() => createEvolutionState());
+  const evolutionRef = useRef(evolution);
+  const refInputRef = useRef<HTMLInputElement>(null);
   const [autoSave, setAutoSave] = useState(false);
   const [needsFilePick, setNeedsFilePick] = useState(false);
   const [canOverwrite, setCanOverwrite] = useState(false);
@@ -131,6 +155,9 @@ export default function StudioApp() {
     cost: number;
     model3dUrl: string;
     model3dNote: string;
+    mapName: string;
+    reference: ReferenceBlueprint | null;
+    referenceFocus: string;
   } | null>(null);
 
   const lang = settings.lang;
@@ -138,6 +165,10 @@ export default function StudioApp() {
 
   useEffect(() => {
     setSettings(loadSettings());
+    const loadedEvolution = loadEvolution();
+    evolutionRef.current = loadedEvolution;
+    setEvolution(loadedEvolution);
+    saveEvolution(loadedEvolution);
     setBotName(loadBotPrefs().name);
     setHydrated(true);
   }, []);
@@ -178,6 +209,17 @@ export default function StudioApp() {
     [outputs],
   );
 
+  function rememberEvolution(result: ReturnType<typeof evolveAfterBuild>) {
+    evolutionRef.current = result.state;
+    setEvolution(result.state);
+    saveEvolution(result.state);
+    for (const event of result.events) {
+      if (event.text === STAGNANT_REPLACE_NOTE_TH) {
+        pushEvent({ agent: event.agent, kind: "info", text: t(lang, STAGNANT_REPLACE_NOTE_TH, "Removed the stagnant agent and spawned a fresh replacement") });
+      }
+    }
+  }
+
   function pushEvent(event: Omit<TimelineEvent, "id" | "at">) {
     setTimeline((prev) => [
       { ...event, id: `${Date.now()}-${Math.random()}`, at: Date.now() },
@@ -213,9 +255,42 @@ export default function StudioApp() {
   async function runWorkflow(promptOverride?: string, resume = false) {
     const checkpoint = resume ? quotaCheckpointRef.current : null;
     const rawBrief = (promptOverride ?? prompt).trim();
+    let activeReference = checkpoint?.reference ?? reference;
+    const activeFocus = normalizeReferenceFocus(checkpoint?.referenceFocus ?? refFocusText, checkpoint ? [] : refFocusChips);
+    let buildName = (checkpoint?.mapName || mapName).trim();
+    if (!resume && (refUrl.trim() || refImages.length)) {
+      try {
+        const pulled = await prepareReference();
+        if (pulled) {
+          activeReference = pulled.blueprint;
+          if (!buildName) {
+            buildName = deriveMapName({ title: pulled.title, blueprint: pulled.blueprint, prompt: rawBrief });
+            setMapName(buildName);
+          }
+        }
+      } catch (err) {
+        if (isQuotaError(err) && settings.pauseOnQuota) {
+          const retryAfter = err instanceof QuotaError ? err.retryAfter : null;
+          setQuotaPause({ agent: "director", retryAfter, until: retryAfter != null ? Date.now() + retryAfter * 1000 : null });
+          pushEvent({
+            kind: "error",
+            text: t(lang, "โควต้า GPT 6.3 Astra เต็ม — หยุดการสร้างไว้ชั่วคราวเพื่อรอโควต้ารีเซ็ต", "GPT 6.3 Astra quota is exhausted. Generation is paused until the quota resets."),
+          });
+          return;
+        }
+        setRefNote(err instanceof Error ? err.message : "reference_failed");
+      }
+    }
+    if (!buildName && activeReference) {
+      buildName = deriveMapName({ title: refTitle, blueprint: activeReference, prompt: rawBrief });
+      setMapName(buildName);
+    }
+    const brief = expandBrief(buildName, rawBrief, lang, referencePromptLine(activeReference, activeFocus));
     const jobPrompt = resume
       ? (checkpoint?.prompt ?? "").trim()
-      : expandBrief(mapName, rawBrief, lang);
+      : brief
+        ? `${brief} · กฎที่เรียนรู้: ${evolutionPromptLine(evolutionRef.current)}`
+        : "";
     if (!jobPrompt || running) return;
     if (!resume && quotaCheckpointRef.current) return;
     if (promptOverride && !resume) setPrompt(promptOverride);
@@ -250,7 +325,9 @@ export default function StudioApp() {
     }
     let handoff: Record<string, unknown> = checkpoint?.handoff ?? {
       prompt: jobPrompt.slice(0, 240),
-      mapName: mapName.trim() || null,
+      mapName: buildName || null,
+      reference: activeReference,
+      referenceFocus: activeFocus.label,
       existingMap: uploadedMap?.summary ?? null,
     };
     let tokensIn = checkpoint?.tokensIn ?? 0;
@@ -292,6 +369,7 @@ export default function StudioApp() {
           break;
         }
 
+        handoff = { ...handoff, evolution: evolutionHandoff(evolutionRef.current, agent) };
         setStatuses((s) => ({ ...s, [agent]: "running" }));
         setSelected(agent);
         pushEvent({
@@ -300,9 +378,10 @@ export default function StudioApp() {
           text: t(lang, `${AGENT_META[agent].titleTh} เริ่มทำงาน`, `${AGENT_META[agent].titleEn} started`),
         });
 
+        const rolePrompt = `${jobPrompt} · ${evolutionPromptLine(evolutionRef.current, agent)}`;
         const cfg = resolveProvider(settings, agent);
         const cacheKey = hashKey(
-          compactJson({ agent, prompt: jobPrompt, mode: settings.tokenMode, provider: cfg.provider, model: cfg.model, handoff }),
+          compactJson({ agent, prompt: rolePrompt, mode: settings.tokenMode, provider: cfg.provider, model: cfg.model, handoff }),
         );
 
         let output: AgentOutput | null = null;
@@ -318,33 +397,39 @@ export default function StudioApp() {
             model: cfg.model,
             cached: true,
           };
-          if (validateAgentOutput(agent, cachedOutput).ok) {
+          if (validateAgentOutput(agent, cachedOutput, { reference: activeReference }).ok) {
             output = cachedOutput;
             tokensSaved += AGENT_META[agent].budget[settings.tokenMode];
           }
         }
         if (!output && cfg.provider === "demo") {
           await sleep(agent === "packager" ? 420 : 700);
-          output = demoOutput(agent, jobPrompt, lang, handoff);
+          output = demoOutput(agent, rolePrompt, lang, handoff);
         }
         if (!output) {
           try {
             output = await runWatchedLive({
               agent,
               cfg,
-              prompt: jobPrompt,
+              prompt: rolePrompt,
               handoff,
               mode: settings.tokenMode,
               lang,
-              onReplace: (replacement, reasons) => {
+              reference: activeReference,
+              peers: {
+                reference: activeReference,
+                referenceFocus: activeFocus.label,
+                director: nextOutputs.director?.json ?? null,
+                planner: nextOutputs.planner?.json ?? null,
+                artist: nextOutputs.artist?.json ?? null,
+              },
+              onRecover: (mode, reasons) => {
                 pushEvent({
                   agent,
                   kind: "info",
-                  text: t(
-                    lang,
-                    `ผลลัพธ์ไม่ผ่านการตรวจสอบ · เปลี่ยนตัวแทนใหม่ #${replacement}`,
-                    `Output failed validation · replaced agent #${replacement}`,
-                  ),
+                  text: mode === "consult"
+                    ? t(lang, "ขอคำปรึกษาจากเพื่อนร่วมทีม แล้วบรีฟขั้นตอนนี้อีกครั้ง", "Consulted peer agents and re-briefed this step")
+                    : t(lang, "ถอนตัว · เปลี่ยนตัวใหม่แทน", "Exited and replaced the agent"),
                 });
                 if (reasons.length) {
                   pushEvent({ agent, kind: "info", text: reasons.slice(0, 3).join(" · ") });
@@ -365,6 +450,9 @@ export default function StudioApp() {
                 cost,
                 model3dUrl,
                 model3dNote,
+                mapName: buildName,
+                reference: activeReference,
+                referenceFocus: activeFocus.label,
               };
               setStatuses((s) => ({ ...s, [agent]: "waiting" }));
               setQuotaPause({
@@ -392,18 +480,19 @@ export default function StudioApp() {
               quotaHit = true;
               break;
             }
-            output = demoOutput(agent, jobPrompt, lang, handoff);
+            output = demoOutput(agent, rolePrompt, lang, handoff);
             output.summary = `${output.summary} · ${t(lang, "ไม่ใช้โควต้า · งานเสริม", "No quota · supporting task")}`;
           }
         }
 
         if (!output) break;
-        const watched = validateAgentOutput(agent, output);
+        const watched = validateAgentOutput(agent, output, { reference: activeReference });
         if (!watched.ok) {
           const msg = t(lang, `ผลลัพธ์ของ ${AGENT_META[agent].titleTh} ไม่ผ่านการตรวจสอบ`, `${AGENT_META[agent].titleEn} output failed validation`);
           setErrors((e) => [...e, msg]);
           setStatuses((s) => ({ ...s, [agent]: "error" }));
           pushEvent({ agent, kind: "error", text: `${msg} · ${watched.reasons.join(" · ")}` });
+          rememberEvolution(evolveAfterBuild(evolutionRef.current, { [agent]: { output, valid: false } }));
           quotaHit = true;
           break;
         }
@@ -420,7 +509,7 @@ export default function StudioApp() {
 
         nextOutputs[agent] = output;
         setOutputs({ ...nextOutputs });
-        handoff = { ...output.json, from: agent, mapName: mapName.trim() || null, existingMap: uploadedMap?.summary ?? null };
+        handoff = { ...output.json, from: agent, mapName: buildName || null, reference: activeReference, referenceFocus: activeFocus.label, existingMap: uploadedMap?.summary ?? null };
         setStatuses((s) => ({ ...s, [agent]: "done" }));
         setUsage({
           tokensIn,
@@ -467,14 +556,30 @@ export default function StudioApp() {
       }
 
       if (!stopRef.current && !quotaHit) {
-        const bundle = assembleArtifacts(jobPrompt, lang, nextOutputs, model3dUrl, model3dNote, mapName);
+        const bundle = assembleArtifacts(jobPrompt, lang, nextOutputs, model3dUrl, model3dNote, buildName, activeReference, activeFocus);
         if (!settings.enabled.hunter) {
           bundle.qa.issues.push(t(lang, "ข้ามการหาบัคตามที่ปิดโหนด", "Bug hunting was skipped"));
         }
         setArtifacts(bundle);
+        const finished = AGENT_ORDER.every((id) => !settings.enabled[id] || nextOutputs[id]);
+        if (finished) {
+          rememberEvolution(
+            evolveAfterBuild(
+              evolutionRef.current,
+              Object.fromEntries(
+                AGENT_ORDER.map((id) => [
+                  id,
+                  settings.enabled[id]
+                    ? { output: nextOutputs[id] ?? null, valid: Boolean(nextOutputs[id]) }
+                    : { output: null, valid: false, skipped: true },
+                ]),
+              ),
+            ),
+          );
+        }
         if (uploadedMap && sourceFileRef.current) {
           try {
-            const saved = await mergeLinkedMap(sourceFileRef.current, bundle, mapName);
+            const saved = await mergeLinkedMap(sourceFileRef.current, bundle, buildName);
             setMergedFile(saved);
             if (saved.note) setUploadNote(saved.note);
             if (autoSave && fileHandleRef.current) {
@@ -666,8 +771,76 @@ export default function StudioApp() {
   }
 
   function startMapBuild() {
-    if ((!prompt.trim() && !mapName.trim()) || quotaPause) return;
+    if ((!prompt.trim() && !mapName.trim() && !refUrl.trim() && !refImages.length) || quotaPause || refBusy) return;
     void runWorkflow();
+  }
+
+  async function prepareReference() {
+    setRefBusy(true);
+    setRefNote("");
+    try {
+      const openaiKey = settings.demoForced ? "" : keyForProvider(settings, "openai");
+      const grokKey = settings.demoForced ? "" : keyForProvider(settings, "grok");
+      const pulled = await pullReference({
+        url: refUrl.trim(),
+        images: refImages.map((image) => image.dataUrl),
+        provider: openaiKey ? "openai" : grokKey ? "grok" : undefined,
+        model: openaiKey ? settings.astraModel || "gpt-6.3-astra" : grokKey ? routeModel("artist", settings.tokenMode, "grok") : undefined,
+        apiKey: openaiKey || grokKey || undefined,
+        referenceFocus: normalizeReferenceFocus(refFocusText, refFocusChips).label,
+      });
+      setReference(pulled.blueprint);
+      setRefTitle(pulled.title);
+      setRefThumb(pulled.thumbnail);
+      setRefNote(pulled.note);
+      if (!mapName.trim()) setMapName(deriveMapName({ title: pulled.title, blueprint: pulled.blueprint, prompt }));
+      return pulled;
+    } finally {
+      setRefBusy(false);
+    }
+  }
+
+  async function addReferenceFiles(files: FileList | File[] | null) {
+    const incoming = [...(files || [])].filter((file) => /^image\/(png|jpeg|webp)$/.test(file.type));
+    if (!incoming.length) return;
+    const room = Math.max(0, 3 - refImages.length);
+    const next: ReferenceImage[] = [];
+    for (const file of incoming.slice(0, room)) {
+      try {
+        next.push({ id: `${file.name}-${file.size}-${Date.now()}`, name: file.name, dataUrl: await fileToDataUrl(file) });
+      } catch {
+        setRefNote(t(lang, "ใช้ได้เฉพาะ PNG JPG หรือ WEBP ไม่เกิน 2 MB", "Use PNG, JPG, or WEBP up to 2 MB"));
+      }
+    }
+    if (!next.length) return;
+    const images = [...refImages, ...next].slice(0, 3);
+    setRefImages(images);
+    setRefThumb(images[0]?.dataUrl || "");
+    try {
+      setRefBusy(true);
+      const openaiKey = settings.demoForced ? "" : keyForProvider(settings, "openai");
+      const grokKey = settings.demoForced ? "" : keyForProvider(settings, "grok");
+      const pulled = await pullReference({
+        url: refUrl.trim(),
+        images: images.map((image) => image.dataUrl),
+        provider: openaiKey ? "openai" : grokKey ? "grok" : undefined,
+        model: openaiKey ? settings.astraModel || "gpt-6.3-astra" : grokKey ? routeModel("artist", settings.tokenMode, "grok") : undefined,
+        apiKey: openaiKey || grokKey || undefined,
+        referenceFocus: normalizeReferenceFocus(refFocusText, refFocusChips).label,
+      });
+      setReference(pulled.blueprint);
+      setRefTitle(pulled.title);
+      setRefThumb(pulled.thumbnail || images[0].dataUrl);
+      if (!mapName.trim()) setMapName(deriveMapName({ title: pulled.title, blueprint: pulled.blueprint, prompt }));
+    } catch (err) {
+      if (isQuotaError(err)) {
+        setRefNote(t(lang, "โควต้า GPT 6.3 Astra เต็ม — หยุดการสร้างไว้ชั่วคราวเพื่อรอโควต้ารีเซ็ต", "GPT 6.3 Astra quota is exhausted. Generation is paused until the quota resets."));
+      } else {
+        setRefNote(err instanceof Error ? err.message : "reference_failed");
+      }
+    } finally {
+      setRefBusy(false);
+    }
   }
 
   function applyStyleChip(label: string) {
@@ -805,6 +978,112 @@ export default function StudioApp() {
                 rows={3}
               />
             </label>
+            <div
+              className="reference-box"
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault();
+                void addReferenceFiles(e.dataTransfer.files);
+              }}
+              onPaste={(e) => {
+                const files = [...e.clipboardData.files].filter((file) => file.type.startsWith("image/"));
+                if (files.length) {
+                  e.preventDefault();
+                  void addReferenceFiles(files);
+                }
+              }}
+            >
+              <span>{t(lang, "ภาพ / ลิงก์อ้างอิง (ไม่บังคับ)", "Reference image / link (optional)")}</span>
+              <div className="reference-link">
+                <input
+                  value={refUrl}
+                  onChange={(e) => setRefUrl(e.target.value)}
+                  placeholder={t(lang, "วางลิงก์ TikTok, YouTube, Instagram, X หรือภาพ", "Paste a TikTok, YouTube, Instagram, X, or image link")}
+                />
+                <button type="button" className="pill" onClick={() => void prepareReference()} disabled={refBusy || (!refUrl.trim() && !refImages.length)}>
+                  {t(lang, "ดึงข้อมูล", "Fetch")}
+                </button>
+              </div>
+              <div className="reference-actions">
+                <button type="button" className="pill" onClick={() => refInputRef.current?.click()}>
+                  {t(lang, "อัปโหลดภาพ", "Upload image")}
+                </button>
+                <input
+                  ref={refInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  multiple
+                  hidden
+                  onChange={(e) => {
+                    void addReferenceFiles(e.target.files);
+                    e.target.value = "";
+                  }}
+                />
+                {refImages.map((image) => (
+                  <span key={image.id} className="ref-chip">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={image.dataUrl} alt="" />
+                    <button
+                      type="button"
+                      aria-label={t(lang, "เอาภาพออก", "Remove image")}
+                      onClick={() => {
+                        const next = refImages.filter((item) => item.id !== image.id);
+                        setRefImages(next);
+                        if (!next.length && !refUrl.trim()) {
+                          setReference(null);
+                          setRefThumb("");
+                        }
+                      }}
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+              {refUrl.trim() || refImages.length ? (
+                <div className="reference-focus">
+                  <label>
+                    {t(lang, "อยากได้อะไรจากรูป/วิดีโอนี้ (ไม่บังคับ)", "What do you want from this image or video (optional)")}
+                    <input
+                      value={refFocusText}
+                      onChange={(e) => setRefFocusText(e.target.value)}
+                      placeholder={t(lang, "เช่น เอาแค่ตึกตรงกลางกับแสงนีออน หรือ เอาเอฟเฟกต์กับท่าทาง", "e.g. only the center tower and neon light, or the effects and poses")}
+                    />
+                  </label>
+                  <div className="style-chips">
+                    {REFERENCE_FOCUS_CHIPS.map((chip) => (
+                      <button
+                        key={chip}
+                        type="button"
+                        className={`pill ${refFocusChips.includes(chip) ? "on" : ""}`}
+                        onClick={() => {
+                          setRefFocusChips((current) => {
+                            if (chip === "เอาทั้งฉาก") return current.includes(chip) ? [] : ["เอาทั้งฉาก"];
+                            const withoutFull = current.filter((item) => item !== "เอาทั้งฉาก");
+                            return withoutFull.includes(chip) ? withoutFull.filter((item) => item !== chip) : [...withoutFull, chip];
+                          });
+                        }}
+                      >
+                        {chip}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+              {reference ? (
+                <div className="ref-summary">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  {refThumb ? <img src={refThumb} alt="" /> : null}
+                  <span className="ref-swatches">
+                    {reference.colorPalette.map((color) => (
+                      <i key={color} style={{ background: color }} />
+                    ))}
+                  </span>
+                  <span>{reference.summaryTh}</span>
+                </div>
+              ) : null}
+              {refNote ? <p className="upload-note">{refNote}</p> : null}
+            </div>
             <div className="style-chips">
               {["Obby", "RPG แฟนตาซี", "Sci-Fi / อนาคต", "เมือง / RP", "สยองขวัญ", "Tycoon"].map((chip) => (
                 <button key={chip} type="button" className="pill" onClick={() => applyStyleChip(chip)}>
@@ -812,7 +1091,7 @@ export default function StudioApp() {
                 </button>
               ))}
             </div>
-            <button className="primary-export build-map" type="button" onClick={startMapBuild} disabled={(!prompt.trim() && !mapName.trim()) || running}>
+            <button className="primary-export build-map" type="button" onClick={startMapBuild} disabled={(!prompt.trim() && !mapName.trim() && !refUrl.trim() && !refImages.length) || running || refBusy}>
               {t(lang, "สร้างแมพ", "Build map")}
             </button>
           </div>
@@ -845,6 +1124,7 @@ export default function StudioApp() {
                   <button type="button" onClick={() => setSelected(id)}>
                     <span>{lang === "th" ? meta.titleTh : meta.titleEn}</span>
                     <em className={`studio-badge ${meta.studio}`}>{meta.studio === "grok" ? "Grok" : "Codex"}</em>
+                    <em className="role-version">{versionLabel(evolution[id])}</em>
                     <em className="quota-tag">{meta.critical ? t(lang, "สำคัญ", "Critical") : t(lang, "ไม่ใช้โควต้า · งานเสริม", "No quota · supporting")}</em>
                   </button>
                 </li>
@@ -858,10 +1138,27 @@ export default function StudioApp() {
                 <em className={`studio-badge ${selectedMeta.studio}`}>{selectedMeta.studio === "grok" ? "Grok" : "Codex"}</em>
               </header>
               <p>{lang === "th" ? selectedMeta.roleTh : selectedMeta.roleEn}</p>
+              <p className="evolution-summary">
+                {versionLabel(evolution[selected])}
+                {" · "}
+                {t(lang, "คะแนน", "Score")} {evolution[selected].qualityScore}
+                {" · "}
+                {t(lang, "แทนที่", "Replaced")} {evolution[selected].replacedCount}
+              </p>
+              <ul className="evolution-rules">
+                {evolution[selected].learnedRules.slice(-4).map((rule) => <li key={rule}>{rule}</li>)}
+              </ul>
+              {evolution[selected].history.length ? (
+                <ol className="evolution-history">
+                  {evolution[selected].history.slice(-4).map((event) => (
+                    <li key={`${event.at}-${event.note}`}>{event.note}</li>
+                  ))}
+                </ol>
+              ) : null}
               {selectedOutput ? (
                 <>
-                  {selectedOutput.replacements ? (
-                    <em className="replace-badge">{replacementNote(selectedOutput.replacements, lang)}</em>
+                  {selectedOutput.recoveryNote ? (
+                    <em className="replace-badge">{selectedOutput.recoveryNote}</em>
                   ) : (
                     <em className="replace-badge">{t(lang, "ผ่านการตรวจสอบ", "Passed validation")}</em>
                   )}
@@ -1015,6 +1312,19 @@ export default function StudioApp() {
             />
 
             <section>
+              <h3>{t(lang, "การพัฒนาเอเจนต์", "Agent evolution")}</h3>
+              <ul className="evolution-list">
+                {AGENT_ORDER.map((id) => (
+                  <li key={id}>
+                    <b>{lang === "th" ? AGENT_META[id].titleTh : AGENT_META[id].titleEn}</b>
+                    <span>{versionLabel(evolution[id])} · {evolution[id].qualityScore} · {t(lang, "แทนที่", "replaced")} {evolution[id].replacedCount}</span>
+                    <small>{evolution[id].learnedRules.slice(-1)[0]}</small>
+                  </li>
+                ))}
+              </ul>
+            </section>
+
+            <section>
               <h3>{t(lang, "ประวัติการรันและสคริปต์", "Run history and scripts")}</h3>
               {timeline.length ? (
                 <ol className="timeline">
@@ -1066,21 +1376,30 @@ async function runWatchedLive(opts: {
   handoff: Record<string, unknown>;
   mode: TokenMode;
   lang: Lang;
-  onReplace: (replacement: number, reasons: string[]) => void;
+  reference: ReferenceBlueprint | null;
+  peers: Record<string, unknown>;
+  onRecover: (mode: "consult" | "replace", reasons: string[]) => void;
 }): Promise<AgentOutput> {
   let lastReasons: string[] = [];
   return runWithWatchdog({
     agent: opts.agent,
     lang: opts.lang,
-    onReplace: (replacement, reasons) => {
+    reference: opts.reference,
+    onRecover: (mode, reasons) => {
       lastReasons = reasons;
-      opts.onReplace(replacement, reasons);
+      opts.onRecover(mode, reasons);
     },
-    execute: async (attempt) => {
+    execute: async (_attempt, mode) => {
       const base = autonomousSystemPrompt(opts.agent, SYSTEM_PROMPTS[opts.agent]);
-      const system = attempt === 0 ? base : stricterSystemPrompt(opts.agent, base, lastReasons);
+      const system =
+        mode === "consult"
+          ? consultSystemPrompt(opts.agent, base, lastReasons, opts.peers)
+          : mode === "replace"
+            ? stricterSystemPrompt(opts.agent, base, lastReasons, opts.peers)
+            : base;
+      const handoff = mode === "original" ? opts.handoff : { ...opts.handoff, peers: opts.peers, recovery: mode };
       return withTimeout(
-        runLive(opts.agent, opts.cfg, opts.prompt, opts.handoff, opts.mode, system, opts.lang),
+        runLive(opts.agent, opts.cfg, opts.prompt, handoff, opts.mode, system, opts.lang),
         50000,
       );
     },

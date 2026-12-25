@@ -1,8 +1,10 @@
 import { applyGrokCodexCoop, defaultSettings, PIPELINE_REV } from "./catalog";
+import { createEvolutionState, normalizeEvolutionState, type AgentEvolutionState } from "./evolution";
 import type { AgentId, AppSettings } from "./types";
 
 const SETTINGS_KEY = "roblox-ai-studio-flow:settings";
 const CACHE_KEY = "roblox-ai-studio-flow:cache";
+const EVOLUTION_KEY = "roblox-ai-studio-flow:evolution";
 
 export function loadSettings(): AppSettings {
   if (typeof window === "undefined") return defaultSettings();
@@ -40,6 +42,21 @@ export function loadSettings(): AppSettings {
 
 export function saveSettings(settings: AppSettings) {
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+}
+
+export function loadEvolution(): AgentEvolutionState {
+  if (typeof window === "undefined") return createEvolutionState();
+  try {
+    const raw = localStorage.getItem(EVOLUTION_KEY);
+    if (!raw) return createEvolutionState();
+    return normalizeEvolutionState(JSON.parse(raw));
+  } catch {
+    return createEvolutionState();
+  }
+}
+
+export function saveEvolution(state: AgentEvolutionState) {
+  localStorage.setItem(EVOLUTION_KEY, JSON.stringify(state));
 }
 
 type CacheShape = Record<string, { at: number; text: string }>;

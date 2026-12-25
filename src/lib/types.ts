@@ -76,9 +76,21 @@ export type MapSpec = {
   theme: ThemeId;
   ambient: string;
   fog: string;
+  clockTime?: number;
   parts: MapPart[];
   lights: MapLight[];
   emitters: MapEmitter[];
+};
+
+export type ReferenceBlueprint = {
+  style: string;
+  mood: string;
+  timeOfDay: string;
+  colorPalette: string[];
+  landmarks: string[];
+  props: string[];
+  vfxHints: string[];
+  summaryTh: string;
 };
 
 export type LuauScript = {
@@ -97,6 +109,8 @@ export type AgentOutput = {
   model: string;
   cached?: boolean;
   replacements?: number;
+  recovery?: "consult" | "replace";
+  recoveryNote?: string;
 };
 
 export type ArtifactBundle = {

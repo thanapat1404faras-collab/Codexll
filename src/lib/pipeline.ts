@@ -2,6 +2,7 @@ import { auditBundle } from "./audit";
 import { AGENT_META, keyForProvider, routeModel, SYSTEM_PROMPTS } from "./catalog";
 import { buildAnimationScripts, buildScripts, commandBarInstaller, modelBuilderScript, vfxSource } from "./luau";
 import { buildMap, detectTheme, themeTitle } from "./maps";
+import { applyReference, normalizeReferenceFocus, referenceTheme, type ReferenceFocus } from "./reference";
 import { buildRbxmx } from "./rbxmx";
 import { compactJson, estimateTokens } from "./tokens";
 import { thoroughThaiSummary } from "./watchdog";
@@ -13,6 +14,7 @@ import type {
   Lang,
   ProviderConfig,
   ProviderId,
+  ReferenceBlueprint,
 } from "./types";
 
 export function resolveProvider(settings: AppSettings, agent: AgentId): ProviderConfig {
@@ -59,13 +61,15 @@ export function demoOutput(
   lang: Lang,
   prior: Record<string, unknown>,
 ): AgentOutput {
-  const theme = detectTheme(prompt);
+  const reference = asReference(prior.reference);
+  const focus = normalizeReferenceFocus(typeof prior.referenceFocus === "string" ? prior.referenceFocus : "");
+  const theme = themeForReference(prompt, reference, focus);
   const named = typeof prior.mapName === "string" ? prior.mapName.trim() : "";
   const title = named || themeTitle(theme, lang);
-  const map = buildMap(theme, title.replace(/\s/g, ""));
+  const map = applyReference(buildMap(theme, title.replace(/\s/g, "")), reference, focus);
   const scripts = buildScripts(map, theme);
   const json = demoJson(agent, prompt, title, theme, map.parts.length, scripts.length, prior);
-  const summary = demoSummary(agent, lang, title, theme, map.parts.length);
+  const summary = demoSummary(agent, lang, title, theme, map.parts.length, reference, focus.label);
   const text = compactJson(json);
   return {
     summary,
@@ -95,7 +99,7 @@ function demoJson(
       return {
         title,
         theme,
-        goal: prompt.slice(0, 140),
+        goal: `${prompt.slice(0, 180)}${referenceLine(prior)}`.slice(0, 320),
         rules: ["อ่านเส้นทางได้ทันที", "มีจุดเกิดและจุดหมาย"],
         loop: theme === "cyber" ? "drive-deliver-return" : theme === "dungeon" ? "explore-survive-boss" : "jump-checkpoint-finish",
         winCondition: theme === "dungeon" ? "defeat boss core" : "reach finish pad",
@@ -105,9 +109,11 @@ function demoJson(
     }
     case "planner":
       return {
-        zones: ((prior.zones as string[] | undefined)?.length
-          ? (prior.zones as string[])
-          : theme === "cyber" ? ["plaza", "avenue", "garage"] : theme === "dungeon" ? ["altar", "bridge", "dais"] : ["spawn", "skyway", "finish"]
+        zones: ((asReference(prior.reference)?.landmarks.length
+          ? asReference(prior.reference)!.landmarks
+          : (prior.zones as string[] | undefined)?.length
+            ? (prior.zones as string[])
+            : theme === "cyber" ? ["plaza", "avenue", "garage"] : theme === "dungeon" ? ["altar", "bridge", "dais"] : ["spawn", "skyway", "finish"])
         ).map((id) => ({ id, name: id, purpose: "progress" })),
         spawn: theme === "cyber" ? [-52, 3, 0] : theme === "dungeon" ? [-32, 3, 0] : [0, 4, 0],
         routes: ["spawn", "mid", "goal"],
@@ -115,25 +121,33 @@ function demoJson(
       };
     case "artist":
       return {
-        style: theme,
-        palette: theme === "cyber" ? ["#55e6ff", "#1b2430"] : theme === "dungeon" ? ["#c45c26", "#2a211c"] : ["#c9b6ff", "#7dcea0"],
-        props: [
-          { name: "HeroProp", notes: "built from Parts" },
-          { name: "Landmark", notes: "readable silhouette" },
-        ],
-        mood: title,
+        style: asReference(prior.reference)?.style || theme,
+        palette: asReference(prior.reference)?.colorPalette?.length
+          ? asReference(prior.reference)!.colorPalette
+          : theme === "cyber" ? ["#55e6ff", "#1b2430"] : theme === "dungeon" ? ["#c45c26", "#2a211c"] : ["#c9b6ff", "#7dcea0"],
+        props: (asReference(prior.reference)?.props.length
+          ? asReference(prior.reference)!.props.map((name) => ({ name, notes: "matched from the reference" }))
+          : [
+              { name: "HeroProp", notes: "built from Parts" },
+              { name: "Landmark", notes: "readable silhouette" },
+            ]),
+        mood: asReference(prior.reference)?.mood || title,
       };
     case "vfx":
       return {
-        mood: theme,
-        effects: ["ParticleEmitter", "PointLight", "Atmosphere", "BloomEffect", "ColorCorrectionEffect"],
-        lightingNotes: "Readable gameplay lighting with themed fog",
+        mood: asReference(prior.reference)?.mood || theme,
+        effects: asReference(prior.reference)?.vfxHints.length
+          ? asReference(prior.reference)!.vfxHints
+          : ["ParticleEmitter", "PointLight", "Atmosphere", "BloomEffect", "ColorCorrectionEffect"],
+        lightingNotes: asReference(prior.reference)
+          ? `${asReference(prior.reference)!.timeOfDay} lighting from the reference`
+          : "Readable gameplay lighting with themed fog",
       };
     case "builder":
       return {
         hierarchy: `Workspace/AI_Generated_Map`,
         parts: [{ name: "SpawnPad", pos: [0, 1, 0], size: [12, 1, 12] }],
-        notes: `${parts} planned parts`,
+        notes: `${parts} planned parts${referenceLine(prior)}`,
       };
     case "animator":
       return {
@@ -167,7 +181,35 @@ function demoJson(
   }
 }
 
-function demoSummary(agent: AgentId, lang: Lang, title: string, theme: string, parts: number) {
+function asReference(value: unknown): ReferenceBlueprint | null {
+  if (!value || typeof value !== "object") return null;
+  const record = value as Partial<ReferenceBlueprint>;
+  if (!record.style || !Array.isArray(record.colorPalette)) return null;
+  return {
+    style: String(record.style),
+    mood: String(record.mood || ""),
+    timeOfDay: String(record.timeOfDay || "day"),
+    colorPalette: record.colorPalette.map(String),
+    landmarks: Array.isArray(record.landmarks) ? record.landmarks.map(String) : [],
+    props: Array.isArray(record.props) ? record.props.map(String) : [],
+    vfxHints: Array.isArray(record.vfxHints) ? record.vfxHints.map(String) : [],
+    summaryTh: String(record.summaryTh || ""),
+  };
+}
+
+function themeForReference(prompt: string, reference: ReferenceBlueprint | null, focus: ReferenceFocus) {
+  const useScene = Boolean(reference) && (focus.full || focus.structure);
+  const fallback = detectTheme(`${prompt} ${useScene ? reference?.summaryTh || "" : ""}`);
+  return useScene ? referenceTheme(reference, fallback) : fallback;
+}
+
+function referenceLine(prior: Record<string, unknown>) {
+  const reference = asReference(prior.reference);
+  const focus = typeof prior.referenceFocus === "string" && prior.referenceFocus.trim() ? prior.referenceFocus.trim() : "เอาทั้งฉาก";
+  return reference ? ` · อ้างอิง ${reference.style} ${reference.colorPalette[0] || ""} · โฟกัส ${focus}` : "";
+}
+
+function demoSummary(agent: AgentId, lang: Lang, title: string, theme: string, parts: number, reference?: ReferenceBlueprint | null, focusLabel = "") {
   const th: Record<AgentId, string> = {
     director: `ตัดสินใจธีม ${theme} กติกา และเงื่อนไขชนะของ “${title}” · สร้างคอนเซปต์ โซนหลัก และลูปเกม · ผ่านการตรวจสอบแล้ว`,
     planner: `ตัดสินใจผังของ “${title}” · สร้างโซน จุดสปอว์น และเส้นทางจากจุดเริ่มถึงจุดหมาย · ผ่านการตรวจสอบแล้ว`,
@@ -192,7 +234,9 @@ function demoSummary(agent: AgentId, lang: Lang, title: string, theme: string, p
     playtester: `Playtested fun and friction on ${title}.`,
     packager: `Fixed bugs and packed a .rbxl / .rbxlx file with AI_Animations.`,
   };
-  return lang === "th" ? th[agent] : en[agent];
+  const base = lang === "th" ? th[agent] : en[agent];
+  if (!reference) return base;
+  return `${base} · อ้างอิง ${reference.style} ${reference.mood} ${reference.colorPalette[0] || ""} · โฟกัส ${focusLabel || "เอาทั้งฉาก"}`;
 }
 
 export function assembleArtifacts(
@@ -202,10 +246,13 @@ export function assembleArtifacts(
   model3dUrl?: string,
   model3dNote?: string,
   mapName?: string,
+  reference?: ReferenceBlueprint | null,
+  focus?: ReferenceFocus | null,
 ): ArtifactBundle {
-  const theme = detectTheme(prompt);
+  const plan = focus ?? normalizeReferenceFocus();
+  const theme = themeForReference(`${prompt} ${reference?.style || ""}`, reference ?? null, plan);
   const title = mapName?.trim() || (outputs.director?.json.title as string | undefined) || themeTitle(theme, lang);
-  const map = buildMap(theme, title);
+  const map = applyReference(buildMap(theme, title), reference, plan);
   const scripts = [...buildScripts(map, theme), ...buildAnimationScripts(map, theme)];
   const vfx = vfxSource(map, theme);
   const modelScript = modelBuilderScript(map);

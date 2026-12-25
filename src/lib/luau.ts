@@ -150,8 +150,8 @@ local Lighting = game:GetService("Lighting")
 
 Lighting.Ambient = Color3.fromRGB(${ambient.join(", ")})
 Lighting.OutdoorAmbient = Color3.fromRGB(${ambient.join(", ")})
-Lighting.Brightness = ${theme === "dungeon" ? 1.1 : 2.2}
-Lighting.ClockTime = ${theme === "cyber" ? 0 : theme === "dungeon" ? 18.4 : 17.2}
+Lighting.Brightness = ${map.clockTime != null && (map.clockTime < 6 || map.clockTime > 19) ? 0.8 : theme === "dungeon" ? 1.1 : 2.2}
+Lighting.ClockTime = ${map.clockTime ?? (theme === "cyber" ? 0 : theme === "dungeon" ? 18.4 : 17.2)}
 
 local atmosphere = Lighting:FindFirstChildOfClass("Atmosphere") or Instance.new("Atmosphere")
 atmosphere.Density = ${density}

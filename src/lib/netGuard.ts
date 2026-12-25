@@ -145,6 +145,80 @@ export async function postPinnedJson(
   });
 }
 
+export async function getPinned(
+  target: string,
+  pinnedIp: string,
+  signal: AbortSignal,
+  maxBytes = 1_500_000,
+) {
+  if (isBlockedAddress(pinnedIp)) throw new Error("private_address_blocked");
+  const url = new URL(target);
+  const lib = url.protocol === "https:" ? https : http;
+  const port = url.port ? Number(url.port) : url.protocol === "https:" ? 443 : 80;
+
+  return new Promise<{
+    status: number;
+    contentType: string;
+    location: string;
+    body: Buffer;
+  }>((resolve, reject) => {
+    const req = lib.request(
+      {
+        protocol: url.protocol,
+        hostname: pinnedIp,
+        servername: url.hostname,
+        port,
+        path: `${url.pathname}${url.search}`,
+        method: "GET",
+        headers: {
+          Host: url.host,
+          Accept: "text/html,application/json,image/avif,image/webp,image/png,image/jpeg,*/*;q=0.5",
+          "User-Agent": "studio-flow-reference",
+        },
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        let size = 0;
+        res.on("data", (chunk: Buffer) => {
+          size += chunk.length;
+          if (size > maxBytes) {
+            req.destroy();
+            reject(new Error("upstream_too_large"));
+            return;
+          }
+          chunks.push(chunk);
+        });
+        res.on("end", () => {
+          const location = res.headers.location;
+          const type = res.headers["content-type"];
+          resolve({
+            status: res.statusCode || 502,
+            contentType: Array.isArray(type) ? type[0] || "" : type || "",
+            location: Array.isArray(location) ? location[0] || "" : location || "",
+            body: Buffer.concat(chunks),
+          });
+        });
+      },
+    );
+    const onAbort = () => {
+      req.destroy();
+      reject(new Error("aborted"));
+    };
+    if (signal.aborted) {
+      onAbort();
+      return;
+    }
+    signal.addEventListener("abort", onAbort, { once: true });
+    req.setTimeout(8_000, () => {
+      req.destroy();
+      reject(new Error("timeout"));
+    });
+    req.on("error", reject);
+    req.on("close", () => signal.removeEventListener("abort", onAbort));
+    req.end();
+  });
+}
+
 function isPrivateV4(ip: string) {
   const parts = ip.split(".").map((part) => Number(part));
   if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return true;
