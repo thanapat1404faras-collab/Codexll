@@ -78,14 +78,20 @@ function demoJson(
   prior: Record<string, unknown>,
 ) {
   switch (agent) {
-    case "director":
+    case "director": {
+      const existing = prior.existingMap as { zones?: string[]; fileName?: string } | null | undefined;
+      const zones = existing?.zones?.length
+        ? existing.zones.slice(0, 8)
+        : theme === "cyber" ? ["plaza", "avenue", "garage"] : theme === "dungeon" ? ["altar", "bridge", "dais"] : ["spawn", "skyway", "finish"];
       return {
         title,
         theme,
         goal: prompt.slice(0, 140),
         constraints: { parts: 120, tokenMode: "compact-json" },
-        zones: theme === "cyber" ? ["plaza", "avenue", "garage"] : theme === "dungeon" ? ["altar", "bridge", "dais"] : ["spawn", "skyway", "finish"],
+        zones,
+        existingMap: existing?.fileName ?? null,
       };
+    }
     case "designer":
       return {
         loop: theme === "cyber" ? "drive-deliver-return" : theme === "dungeon" ? "explore-survive-boss" : "jump-checkpoint-finish",

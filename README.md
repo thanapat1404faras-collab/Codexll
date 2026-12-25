@@ -2,7 +2,7 @@
 
 แดชบอร์ดเว็บโทนมืดสำหรับออกแบบและสร้างแมพ Roblox Studio ด้วยทีมเอเจนต์ AI แบบสตูดิโอเกม
 
-A dark, Thai-first multi-agent dashboard that turns a prompt into a Roblox map, procedural 3D assets, VFX/lighting, Luau scripts, a downloadable `.rbxmx` model, and a Command Bar installer.
+A dark, Thai-first multi-agent dashboard that reads an uploaded Roblox map, extends it with procedural 3D assets, VFX/lighting, and Luau scripts, then downloads the updated `.rbxlx` / `.rbxmx` file for Roblox Studio.
 
 ## Features
 
@@ -23,19 +23,22 @@ npm run dev
 
 Open [http://localhost:3000](http://localhost:3000). Demo mode is on until you add a provider key in **ตั้งค่า AI**.
 
-## Export to Roblox Studio
+## Upload a map and download the update
 
-1. Run a prompt.
-2. Open **ส่งออก Studio**.
-3. Download the `.rbxmx` and drag it into Roblox Studio, or paste the Command Bar script and press Enter.
+1. In Roblox Studio, use **File → Save to File As...** and save as `.rbxlx` or `.rbxmx` (XML).
+2. Drop that file on **ใส่ไฟล์แมพ (.rbxlx / .rbxmx)**. The browser parses the XML locally.
+3. Run a prompt. The AI team receives a compact summary of the existing map.
+4. Click **ดาวน์โหลดไฟล์แมพที่อัปเดตแล้ว (.rbxlx / .rbxmx)** and open the file in Roblox Studio.
 
-## Connect and live sync
+Existing map contents stay in the file. New work is added in `AI_Generated_Map`, `AI_VFX`, and `AI_Scripts`.
 
-The published app is private, so Roblox Studio cannot call it directly. Use the local bridge:
+If the file is binary `.rbxl` / `.rbxm`, save it again as XML first.
 
-1. Click **เชื่อม Roblox Studio** and download `RobloxAIStudioBridge.lua` into `%LOCALAPPDATA%\Roblox\Plugins`.
-2. Download the bridge files into one folder and run `start-bridge.bat` (Windows) or `start-bridge.sh` (macOS/Linux).
-3. Paste the Sync Token into the web app and the plugin, then click **ทดสอบการเชื่อมต่อ**.
-4. After a workflow finishes, click **ส่งเข้า Roblox Studio ทันที**.
+## Optional Live Bridge
 
-`.rbxmx` download and the Command Bar script remain available as fallbacks.
+Live Bridge remains available under **เชื่อมแบบ Live Bridge (ขั้นสูง)** for people who want plugin sync:
+
+1. Download `RobloxAIStudioBridge.lua` into `%LOCALAPPDATA%\Roblox\Plugins`.
+2. Run `start-bridge.bat` (Windows) or `start-bridge.sh` (macOS/Linux).
+3. Paste the Sync Token into the web app and the plugin, then test the connection.
+4. After a workflow finishes, send the result through the advanced Live Bridge button.

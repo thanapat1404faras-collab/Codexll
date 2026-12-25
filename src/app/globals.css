@@ -310,6 +310,13 @@ a { color: inherit; text-decoration: none; }
   gap: 8px;
   align-items: center;
 }
+.console .panel-head {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+.console .panel-head h2 { margin-bottom: 0; white-space: nowrap; }
+.console .panel-head .muted { font-size: 12px; line-height: 1.35; }
 .reports p, .handoff p, .timeline p { font-size: 13px; line-height: 1.4; margin-top: 4px; }
 
 .center {
@@ -568,6 +575,51 @@ pre {
 .agent-toggles summary { cursor: pointer; color: #b7c6da; font-size: 13px; margin-bottom: 8px; }
 .help-list { display: grid; gap: 8px; padding-left: 18px; font-size: 13px; line-height: 1.45; }
 .help-list b { color: #d9fff8; }
+.dropzone {
+  border: 1px dashed #3d6a78;
+  border-radius: 12px;
+  padding: 10px;
+  margin-bottom: 8px;
+  background: #0c1620;
+  display: grid;
+  gap: 6px;
+}
+.dropzone.over, .dropzone.ready { border-color: #3ddec8; background: #10241f; }
+.dropzone button {
+  border: 1px solid #2f8f84;
+  background: #163a38;
+  color: #d9fff8;
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+.dropzone p, .upload-note { color: var(--muted); font-size: 12px; line-height: 1.4; }
+.upload-note { color: #ffe7a8; margin-bottom: 8px; }
+.map-connected {
+  border: 1px solid #2f8f62;
+  background: #10241c;
+  border-radius: 12px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+  font-size: 13px;
+}
+.map-connected summary { cursor: pointer; margin-top: 6px; }
+.map-tree { margin-top: 6px; }
+.map-tree ul { padding-left: 16px; }
+.map-tree small { color: var(--muted); }
+.download-map {
+  width: 100%;
+  margin: 8px 0;
+  border: 1px solid #2f8f62;
+  background: #1d6b45;
+  color: #eafff3;
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-weight: 650;
+}
 
 @media (max-width: 1500px) {
   .brand small { display: none; }

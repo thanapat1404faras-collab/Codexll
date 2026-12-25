@@ -234,7 +234,7 @@ export const TEMPLATES: { id: string; th: string; en: string }[] = [
 
 export const SYSTEM_PROMPTS: Record<AgentId, string> = {
   director:
-    "You are Studio Director of a Roblox map studio. Return ONLY compact JSON: {title, theme, goal, constraints, tokenPlan, zones:string[]}. No markdown.",
+    "You are Studio Director of a Roblox map studio. If handoff.existingMap is present, extend that uploaded map and keep its zones. Return ONLY compact JSON: {title, theme, goal, constraints, tokenPlan, zones:string[]}. No markdown.",
   designer:
     "You are a Roblox Game Designer. Input is compact JSON. Return ONLY JSON: {loop, winCondition, zones:[{id,name,purpose}], progression:string[]}.",
   architect:

@@ -13,9 +13,7 @@ import {
 } from "lucide-react";
 import FlowBoard from "./FlowBoard";
 import {
-  ConnectGear,
   StudioConnectModal,
-  StudioStatusBadge,
   useBridgeHealth,
   useBridgePrefs,
 } from "./StudioConnect";
@@ -49,6 +47,13 @@ import {
   pushLocalFallback,
   waitForAck,
 } from "@/lib/studioSync";
+import {
+  isBinaryRobloxFile,
+  mergeGeneratedIntoMap,
+  parseRobloxXml,
+  type MapTreeNode,
+  type ParsedRobloxMap,
+} from "@/lib/robloxXml";
 import {
   compactJson,
   emptyUsage,
@@ -94,6 +99,11 @@ export default function StudioApp() {
   const [paused, setPaused] = useState(false);
   const [waitingGate, setWaitingGate] = useState<string | null>(null);
   const [artifacts, setArtifacts] = useState<ArtifactBundle | null>(null);
+  const [uploadedMap, setUploadedMap] = useState<(ParsedRobloxMap & { fileName: string }) | null>(null);
+  const [mergedFile, setMergedFile] = useState<{ name: string; xml: string } | null>(null);
+  const [uploadNote, setUploadNote] = useState("");
+  const [dragOver, setDragOver] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
   const [usage, setUsage] = useState<UsageTotals>(emptyUsage);
   const [timeline, setTimeline] = useState<TimelineEvent[]>([]);
   const [errors, setErrors] = useState<string[]>([]);
@@ -172,7 +182,10 @@ export default function StudioApp() {
     pushEvent({ kind: "info", text: t(lang, "เริ่มเวิร์กโฟลว์สตูดิโอ", "Studio workflow started") });
 
     const nextOutputs: Partial<Record<AgentId, AgentOutput>> = {};
-    let handoff: Record<string, unknown> = { prompt: prompt.slice(0, 240) };
+    let handoff: Record<string, unknown> = {
+      prompt: prompt.slice(0, 240),
+      existingMap: uploadedMap?.summary ?? null,
+    };
     let tokensIn = 0;
     let tokensOut = 0;
     let tokensSaved = 0;
@@ -273,7 +286,7 @@ export default function StudioApp() {
 
         nextOutputs[agent] = output;
         setOutputs({ ...nextOutputs });
-        handoff = { ...output.json, from: agent };
+        handoff = { ...output.json, from: agent, existingMap: uploadedMap?.summary ?? null };
         setStatuses((s) => ({ ...s, [agent]: "done" }));
         setUsage({
           tokensIn,
@@ -325,10 +338,21 @@ export default function StudioApp() {
           bundle.qa.issues.push(t(lang, "ข้าม QA ตามที่ปิดโหนด", "QA was skipped"));
         }
         setArtifacts(bundle);
-        setTab("preview");
+        if (uploadedMap) {
+          const xml = mergeGeneratedIntoMap(uploadedMap.xml, bundle);
+          const ext = uploadedMap.fileName.toLowerCase().endsWith(".rbxmx") ? "rbxmx" : "rbxlx";
+          const base = uploadedMap.fileName.replace(/\.(rbxlx|rbxmx)$/i, "");
+          setMergedFile({ name: `${base}-updated.${ext}`, xml });
+          setTab("export");
+        } else {
+          setMergedFile(null);
+          setTab("preview");
+        }
         pushEvent({
           kind: "export",
-          text: t(lang, "พร้อมส่งออก .rbxmx และ Command Bar", "Ready to export .rbxmx and Command Bar script"),
+          text: uploadedMap
+            ? t(lang, "รวมงาน AI เข้าไฟล์แมพแล้ว พร้อมดาวน์โหลด", "Merged the AI work into the map file. Ready to download.")
+            : t(lang, "พร้อมส่งออกไฟล์แมพใหม่", "Ready to export the new map file"),
         });
       }
     } finally {
@@ -416,6 +440,52 @@ export default function StudioApp() {
     }
   }
 
+  async function onMapFile(file: File | undefined) {
+    if (!file) return;
+    setUploadNote("");
+    const bytes = new Uint8Array(await file.slice(0, 16).arrayBuffer());
+    if (isBinaryRobloxFile(file.name, bytes)) {
+      setUploadedMap(null);
+      setMergedFile(null);
+      setUploadNote(
+        t(
+          lang,
+          "ไฟล์นี้เป็นแบบ Binary — ใน Roblox Studio ให้กด File → Save to File As... แล้วเลือกเป็น `.rbxlx` (XML) เพื่อให้เว็บอ่านและแก้ไขแมพให้ได้ครับ",
+          "This file is binary. In Roblox Studio use File → Save to File As... and choose .rbxlx (XML) so the site can read and edit the map.",
+        ),
+      );
+      return;
+    }
+    if (file.size > 8_000_000) {
+      setUploadNote(t(lang, "ไฟล์ใหญ่เกิน 8 MB", "File is larger than 8 MB"));
+      return;
+    }
+    try {
+      const xml = await file.text();
+      const parsed = parseRobloxXml(xml, file.name);
+      setUploadedMap({ ...parsed, fileName: file.name });
+      setMergedFile(null);
+      setArtifacts(null);
+      setOutputs({});
+      setStatuses({ ...IDLE });
+      setSelected("director");
+      setTimeline([]);
+      setErrors([]);
+      setUsage(emptyUsage());
+      setUploadNote("");
+    } catch {
+      setUploadNote(t(lang, "อ่านไฟล์แมพไม่สำเร็จ ใช้ไฟล์ .rbxlx หรือ .rbxmx แบบ XML", "Could not read the map. Use an XML .rbxlx or .rbxmx file."));
+    }
+  }
+
+  function downloadUpdatedMap() {
+    if (mergedFile) {
+      download(mergedFile.name, mergedFile.xml, "application/xml");
+      return;
+    }
+    if (artifacts) download(`${artifacts.map.name}.rbxmx`, artifacts.rbxmx, "application/xml");
+  }
+
   function download(filename: string, content: string, type: string) {
     const blob = new Blob([content], { type });
     const url = URL.createObjectURL(blob);
@@ -487,31 +557,22 @@ export default function StudioApp() {
           ))}
         </div>
         <div className="top-actions">
-          <StudioStatusBadge
-            lang={lang}
-            connected={Boolean(bridgeHealth?.studioConnected && bridgePrefs.token)}
-            bridgeUp={Boolean(bridgeHealth?.ok)}
-          />
           <button
             className="icon-btn connect-btn"
             type="button"
-            onClick={() => setConnectOpen(true)}
-            title={t(lang, "ตั้งค่าปลั๊กอินและสะพาน เพื่อส่งแมพเข้า Roblox Studio", "Set up the plugin and bridge so maps can be pushed into Roblox Studio")}
+            onClick={() => fileRef.current?.click()}
+            title={t(lang, "เลือกไฟล์แมพ .rbxlx หรือ .rbxmx จากเครื่อง", "Choose a .rbxlx or .rbxmx map file")}
           >
-            {t(lang, "เชื่อม Roblox Studio", "Connect Roblox Studio")}
+            {t(lang, "ใส่ไฟล์แมพ (.rbxlx / .rbxmx)", "Upload map (.rbxlx / .rbxmx)")}
           </button>
-          <ConnectGear onClick={() => setConnectOpen(true)} />
-          {bridgeHealth?.studioConnected ? (
-            <button
-              className="primary push-btn"
-              type="button"
-              onClick={pushToStudio}
-              disabled={pushing || !artifacts}
-              title={t(lang, "ส่งแมพ โมเดล แสง และสคริปต์ของรอบนี้เข้า Roblox Studio", "Push this run's map, models, lighting, and scripts into Roblox Studio")}
-            >
-              {pushing ? t(lang, "กำลังส่ง...", "Pushing...") : t(lang, "ส่งเข้า Roblox Studio ทันที", "Push to Roblox Studio")}
-            </button>
-          ) : null}
+          <button
+            className="icon-btn"
+            type="button"
+            onClick={() => setConnectOpen(true)}
+            title={t(lang, "ทางเลือกขั้นสูง ใช้ปลั๊กอินและสะพานบนเครื่อง", "Advanced option using the plugin and local bridge")}
+          >
+            {t(lang, "เชื่อมแบบ Live Bridge (ขั้นสูง)", "Live Bridge (advanced)")}
+          </button>
           <button className="icon-btn" type="button" onClick={() => updateSettings({ lang: lang === "th" ? "en" : "th" })}>
             {lang === "th" ? "EN" : "TH"}
           </button>
@@ -531,11 +592,11 @@ export default function StudioApp() {
       </header>
 
       <div className="step-strip" aria-label={t(lang, "ขั้นตอนใช้งาน", "How to use")}>
-        <span className={guideStep === 1 ? "on" : ""}>1. {t(lang, "พิมพ์ไอเดียแมพ", "Type a map idea")}</span>
+        <span className={guideStep === 1 ? "on" : ""}>1. {t(lang, "ใส่ไฟล์แมพ (หรือเริ่มแมพใหม่)", "Upload a map (or start a new one)")}</span>
         <b>→</b>
-        <span className={guideStep === 2 ? "on" : ""}>2. {t(lang, "กดรันทีม AI", "Run the AI team")}</span>
+        <span className={guideStep === 2 ? "on" : ""}>2. {t(lang, "พิมพ์สั่งทีม AI แล้วกดรัน", "Tell the AI team, then run")}</span>
         <b>→</b>
-        <span className={guideStep === 3 ? "on" : ""}>3. {t(lang, "กดส่งเข้า Roblox Studio", "Push into Roblox Studio")}</span>
+        <span className={guideStep === 3 ? "on" : ""}>3. {t(lang, "โหลดไฟล์แมพไปเปิดใน Roblox Studio", "Download the map and open it in Roblox Studio")}</span>
       </div>
 
       <div className="workspace">
@@ -601,8 +662,53 @@ export default function StudioApp() {
         <section className="console">
           <div className="panel-head">
             <h2>{t(lang, "คำสั่ง / Prompt", "Prompt console")}</h2>
-            <span className="muted">{t(lang, "ใส่พรอมต์แล้วรันได้ทันที", "Type a prompt and run")}</span>
+            <span className="muted">{t(lang, "ใส่ไฟล์แมพ แล้วสั่งทีม AI", "Upload a map, then instruct the AI team")}</span>
           </div>
+          <input
+            ref={fileRef}
+            type="file"
+            accept=".rbxlx,.rbxmx,.rbxl,.rbxm,application/xml,text/xml"
+            hidden
+            onChange={(e) => {
+              onMapFile(e.target.files?.[0]);
+              e.target.value = "";
+            }}
+          />
+          <div
+            className={`dropzone ${dragOver ? "over" : ""} ${uploadedMap ? "ready" : ""}`}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragOver(true);
+            }}
+            onDragLeave={() => setDragOver(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragOver(false);
+              onMapFile(e.dataTransfer.files?.[0]);
+            }}
+          >
+            <button type="button" onClick={() => fileRef.current?.click()}>
+              {t(lang, "ใส่ไฟล์แมพ (.rbxlx / .rbxmx)", "Upload map (.rbxlx / .rbxmx)")}
+            </button>
+            <p>{t(lang, "ลากไฟล์มาวางที่นี่ หรือเริ่มแมพใหม่โดยไม่ต้องใส่ไฟล์", "Drop a file here, or start a new map without uploading")}</p>
+          </div>
+          {uploadNote ? <p className="upload-note">{uploadNote}</p> : null}
+          {uploadedMap ? (
+            <div className="map-connected">
+              <strong>
+                ✅ {t(lang, "เชื่อมไฟล์แมพแล้ว", "Map file connected")}: {uploadedMap.fileName} (
+                {t(lang, "พบ", "found")} {uploadedMap.counts.models} {t(lang, "โมเดล", "models")}, {uploadedMap.counts.scripts}{" "}
+                {t(lang, "สคริปต์", "scripts")}, {uploadedMap.counts.effects} {t(lang, "เอฟเฟก", "effects")})
+              </strong>
+              <details>
+                <summary>{t(lang, "ดูโครงสร้างแมพ", "Show map tree")}</summary>
+                <MapTree label="Workspace" nodes={uploadedMap.tree.Workspace} />
+                <MapTree label="Lighting" nodes={uploadedMap.tree.Lighting} />
+                <MapTree label="ServerScriptService" nodes={uploadedMap.tree.ServerScriptService} />
+                <MapTree label="ReplicatedStorage" nodes={uploadedMap.tree.ReplicatedStorage} />
+              </details>
+            </div>
+          ) : null}
           <textarea
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
@@ -635,6 +741,14 @@ export default function StudioApp() {
               {t(lang, "หยุด", "Stop")}
             </button>
           </div>
+          {artifacts ? (
+            <button className="download-map" type="button" onClick={downloadUpdatedMap}>
+              <Download size={16} />
+              {mergedFile
+                ? t(lang, "ดาวน์โหลดไฟล์แมพที่อัปเดตแล้ว (.rbxlx / .rbxmx)", "Download updated map (.rbxlx / .rbxmx)")
+                : t(lang, "ดาวน์โหลดไฟล์แมพใหม่ (.rbxmx)", "Download new map (.rbxmx)")}
+            </button>
+          ) : null}
           {waitingGate ? (
             <button className="gate-wait" type="button" onClick={() => gateRef.current?.()}>
               {t(lang, `ยืนยันเกต ${waitingGate} เพื่อไปต่อ`, `Confirm gate ${waitingGate} to continue`)}
@@ -776,21 +890,24 @@ export default function StudioApp() {
               artifacts ? (
                 <div className="export-view">
                   <p>
-                    {t(
-                      lang,
-                      "ดาวน์โหลด .rbxmx แล้วลากเข้า Roblox Studio หรือวางสคริปต์ใน Command Bar",
-                      "Download the .rbxmx and drag it into Roblox Studio, or paste the Command Bar script.",
-                    )}
+                    {mergedFile
+                      ? t(lang, "ไฟล์ที่อัปเดตแล้วยังมีของเดิมครบ และเพิ่มงาน AI เข้าไปแล้ว เปิดไฟล์นี้ใน Roblox Studio ได้ทันที", "The updated file keeps the original map and adds the AI work. Open it in Roblox Studio.")
+                      : t(lang, "ยังไม่ได้ใส่ไฟล์แมพ จึงดาวน์โหลดแมพใหม่เป็น .rbxmx ได้", "No map file was uploaded, so you can download the new map as .rbxmx.")}
                   </p>
+                  <button className="download-map" type="button" onClick={downloadUpdatedMap}>
+                    <Download size={16} />
+                    {mergedFile
+                      ? t(lang, "ดาวน์โหลดไฟล์แมพที่อัปเดตแล้ว (.rbxlx / .rbxmx)", "Download updated map (.rbxlx / .rbxmx)")
+                      : t(lang, "ดาวน์โหลดไฟล์แมพใหม่ (.rbxmx)", "Download new map (.rbxmx)")}
+                  </button>
                   <div className="run-row">
                     <button
-                      className="primary"
                       type="button"
                       onClick={pushToStudio}
                       disabled={pushing}
-                      title={t(lang, "ส่งงานรอบนี้เข้า Roblox Studio ผ่านปลั๊กอิน", "Send this run into Roblox Studio through the plugin")}
+                      title={t(lang, "ทางเลือกขั้นสูง ส่งผ่าน Live Bridge", "Advanced: send through Live Bridge")}
                     >
-                      {pushing ? t(lang, "กำลังส่ง...", "Pushing...") : t(lang, "ส่งเข้า Roblox Studio ทันที", "Push to Roblox Studio")}
+                      {pushing ? t(lang, "กำลังส่ง...", "Pushing...") : t(lang, "ส่งผ่าน Live Bridge (ขั้นสูง)", "Send via Live Bridge (advanced)")}
                     </button>
                     <button
                       type="button"
@@ -913,14 +1030,14 @@ export default function StudioApp() {
               <button type="button" onClick={() => setHelpOpen(false)}>×</button>
             </header>
             <ul className="help-list">
+              <li><b>{t(lang, "ใส่ไฟล์แมพ", "Upload map")}</b> {t(lang, "ลากไฟล์ .rbxlx หรือ .rbxmx มาวาง เว็บจะอ่านแมพเดิมในเครื่องนี้", "Drop a .rbxlx or .rbxmx file. The site reads the existing map in this browser.")}</li>
               <li><b>{t(lang, "ช่องไอเดีย", "Idea box")}</b> {t(lang, "พิมพ์ว่าอยากได้แมพแบบไหน เช่น Obby หรือเมืองนีออน", "Type the kind of map you want, such as an Obby or a neon city.")}</li>
-              <li><b>{t(lang, "รันทีม AI", "Run AI team")}</b> {t(lang, "ให้เอเจนต์ช่วยกันสร้างแมพ โมเดล แสง และโค้ด", "Lets the agents build the map, models, lighting, and code together.")}</li>
+              <li><b>{t(lang, "รันทีม AI", "Run AI team")}</b> {t(lang, "ให้เอเจนต์ต่อยอดแมพเดิมด้วยโมเดล แสง และโค้ด", "Lets the agents extend the uploaded map with models, lighting, and code.")}</li>
+              <li><b>{t(lang, "ดาวน์โหลดไฟล์แมพที่อัปเดตแล้ว", "Download updated map")}</b> {t(lang, "กดปุ่มเขียว แล้วเปิดไฟล์ใน Roblox Studio ได้ทันที", "Click the green button, then open the file in Roblox Studio.")}</li>
               <li><b>{t(lang, "โหมดประหยัด Token", "Token saver")}</b> {t(lang, "เลือกว่าจะใช้ AI น้อย กลาง หรือละเอียด", "Choose low, medium, or detailed AI usage.")}</li>
               <li><b>{t(lang, "โหมดจำลอง / AI จริง", "Simulation / real AI")}</b> {t(lang, "ถ้ายังไม่ใส่คีย์ จะใช้โหมดจำลองฟรี ถ้าใส่คีย์แล้วจะเรียก AI จริง", "Without a key the app uses free simulation. With a key it calls a real AI.")}</li>
               <li><b>{t(lang, "ตั้งค่า AI", "AI settings")}</b> {t(lang, "เลือกผู้ให้บริการ เช่น Gemini, Groq หรือ Codex และใส่คีย์", "Choose a provider such as Gemini, Groq, or Codex and add a key.")}</li>
-              <li><b>{t(lang, "เชื่อม Roblox Studio", "Connect Roblox Studio")}</b> {t(lang, "ติดตั้งปลั๊กอินและเปิดสะพานบนเครื่อง เพื่อส่งงานเข้า Studio", "Install the plugin and start the local bridge so work can be sent into Studio.")}</li>
-              <li><b>{t(lang, "ส่งเข้า Roblox Studio ทันที", "Push to Roblox Studio")}</b> {t(lang, "ส่งแมพ โมเดล แสง และสคริปต์ของรอบล่าสุดเข้า Studio", "Sends the latest map, models, lighting, and scripts into Studio.")}</li>
-              <li><b>{t(lang, "ดาวน์โหลด .rbxmx", "Download .rbxmx")}</b> {t(lang, "ทางสำรอง ถ้ายังไม่เชื่อม Studio ให้ดาวน์โหลดไฟล์แล้วลากเข้าไปเอง", "Fallback: download the file and drag it into Studio yourself.")}</li>
+              <li><b>{t(lang, "เชื่อมแบบ Live Bridge (ขั้นสูง)", "Live Bridge (advanced)")}</b> {t(lang, "ทางเลือกเสริม ใช้ปลั๊กอินและสะพานบนเครื่อง ถ้าไม่ต้องการอัปโหลดไฟล์", "Optional: use the plugin and local bridge if you do not want to upload a file.")}</li>
               <li><b>{t(lang, "แผนผังทีม AI", "AI team map")}</b> {t(lang, "แต่ละกล่องคือหน้าที่หนึ่งอย่าง กดเพื่อดูรายละเอียด", "Each box is one job. Click it to see details.")}</li>
             </ul>
           </div>
@@ -928,7 +1045,7 @@ export default function StudioApp() {
       ) : null}
 
       <footer className="bottombar">
-        <span><Boxes size={14} /> {t(lang, "ลาก .rbxmx เข้า Roblox Studio ได้ทันที", "Drag the .rbxmx straight into Roblox Studio")}</span>
+        <span><Boxes size={14} /> {t(lang, "ใส่ไฟล์แมพ แล้วโหลดไฟล์ที่อัปเดตไปเปิดใน Studio", "Upload a map, then download the updated file for Studio")}</span>
         <span><Sparkles size={14} /> {t(lang, "ส่งต่อกันด้วย JSON สั้นเพื่อประหยัด Token", "Agents hand off compact JSON to save tokens")}</span>
       </footer>
     </div>
@@ -1124,6 +1241,31 @@ function SettingsModal({
           </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+function MapTree({ label, nodes }: { label: string; nodes: MapTreeNode[] }) {
+  return (
+    <div className="map-tree">
+      <b>{label}</b>
+      {nodes.length === 0 ? <span className="muted"> —</span> : null}
+      <ul>
+        {nodes.map((node) => (
+          <li key={`${label}-${node.className}-${node.name}`}>
+            {node.name} <small>{node.className}</small>
+            {node.children.length ? (
+              <ul>
+                {node.children.map((child) => (
+                  <li key={`${child.className}-${child.name}`}>
+                    {child.name} <small>{child.className}</small>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
