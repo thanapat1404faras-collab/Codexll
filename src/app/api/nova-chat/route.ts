@@ -2,10 +2,10 @@ import { NextRequest } from "next/server";
 import { allowRequest, postPinnedJson, readJsonLimited } from "@/lib/netGuard";
 import {
   detectNovaLang,
+  humanizeNovaReply,
   inferMapIdea,
   novaFallbackReply,
   novaSystemPrompt,
-  stripMapIdea,
   type NovaMapContext,
   type NovaTurn,
 } from "@/lib/novaPersona";
@@ -21,18 +21,21 @@ import {
   type NovaSearchKeys,
   type NovaSource,
 } from "@/lib/novaSearch";
+import { bangkokDateReply, bangkokTimeReply, parseNovaCommand } from "@/lib/novaCommands";
 import { privateJson, requireViewer } from "@/lib/requireViewer";
 import type { Lang } from "@/lib/types";
 
 export const runtime = "nodejs";
+
+type BrainId = "google" | "gpt" | "grok";
+
+const brainCooldown = new Map<BrainId, number>();
 
 const ALLOWED: Record<string, string> = {
   openai: "https://api.openai.com/v1/chat/completions",
   grok: "https://api.x.ai/v1/chat/completions",
   gemini: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
 };
-
-type BrainId = "google" | "gpt" | "grok";
 
 type BrainCredential = {
   id: BrainId;
@@ -102,7 +105,20 @@ async function handleNovaChat(req: NextRequest) {
     mapName: String(body.mapContext?.mapName || "").slice(0, 48),
   };
   const brain: NovaBrainMode = isNovaBrainMode(String(body.brain || "")) ? (body.brain as NovaBrainMode) : "fusion";
-  const liveSearch = body.liveSearch !== false;
+  const command = parseNovaCommand(lastUser);
+  if (command?.type === "time" || command?.type === "date") {
+    return privateJson({
+      reply: command.type === "time" ? bangkokTimeReply(lang) : bangkokDateReply(lang),
+      mapIdea: null,
+      source: "fallback",
+      brain,
+      brainsUsed: [],
+      sources: [],
+      liveSearch: false,
+      googleSearchUrl: googleSearchUrl(lastUser),
+    });
+  }
+  const liveSearch = body.liveSearch !== false || command?.type === "search";
   const search = needsLiveSearch(lastUser, brain, liveSearch)
     ? await deepWebSearch(lastUser, collectSearchKeys(body))
     : { query: searchQueryFromUser(lastUser), googleSearchUrl: googleSearchUrl(searchQueryFromUser(lastUser) || lastUser), sources: [] as NovaSource[] };
@@ -111,7 +127,7 @@ async function handleNovaChat(req: NextRequest) {
   const system = [
     novaSystemPrompt({ botName, lang, mapContext }),
     searchContext,
-    "If live findings are present, ground factual claims in them and keep the answer readable.",
+    "If live findings are present, paraphrase the real facts into a natural 1 to 3 sentence spoken answer. Do not paste raw titles, snippets, URLs, or source headings into the reply.",
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -123,7 +139,7 @@ async function handleNovaChat(req: NextRequest) {
       const fused = await runBrains({ brain, credentials: ordered, system, messages, liveSearch });
       if (fused.text) {
         return privateJson({
-          reply: stripMapIdea(fused.text),
+          reply: humanizeNovaReply(fused.text),
           mapIdea: inferMapIdea(lastUser, fused.text),
           source: "model",
           brain,
@@ -138,10 +154,9 @@ async function handleNovaChat(req: NextRequest) {
     }
   }
 
-  const fallback = novaFallbackReply({ botName, lang, messages, mapContext });
-  const grounded = groundFallback(stripMapIdea(fallback.reply), sources, lang);
+  const fallback = novaFallbackReply({ botName, lang, messages, mapContext, sources });
   return privateJson({
-    reply: grounded,
+    reply: humanizeNovaReply(fallback.reply),
     mapIdea: fallback.mapIdea,
     source: "fallback",
     brain,
@@ -200,7 +215,22 @@ function orderBrains(mode: NovaBrainMode, credentials: BrainCredential[]) {
   };
   return rank[mode]
     .map((id) => credentials.find((item) => item.id === id))
-    .filter((item): item is BrainCredential => Boolean(item));
+    .filter((item): item is BrainCredential => item !== undefined && !isBrainCooling(item.id));
+}
+
+function isBrainCooling(id: BrainId) {
+  const until = brainCooldown.get(id) || 0;
+  if (until <= Date.now()) {
+    brainCooldown.delete(id);
+    return false;
+  }
+  return true;
+}
+
+function pauseBrain(id: BrainId, retryAfter: string | null) {
+  const seconds = Number(retryAfter);
+  const waitSec = Number.isFinite(seconds) && seconds > 0 ? Math.min(Math.max(seconds, 15), 900) : 45;
+  brainCooldown.set(id, Date.now() + waitSec * 1000);
 }
 
 async function runBrains(opts: {
@@ -268,6 +298,7 @@ async function completeBrain(credential: BrainCredential, system: string, messag
     return completeGemini(credential, system, messages, liveSearch);
   }
   const text = await completeChat({
+    brainId: credential.id,
     provider: credential.provider,
     model: credential.model,
     apiKey: credential.apiKey,
@@ -302,13 +333,17 @@ async function completeGemini(
       JSON.stringify(payload),
       controller.signal,
     );
-    if ((upstream.status < 200 || upstream.status >= 300) && liveSearch) {
+    if ((upstream.status < 200 || upstream.status >= 300) && liveSearch && upstream.status !== 429) {
       upstream = await postAllowed(
         href,
         { "Content-Type": "application/json", "x-goog-api-key": credential.apiKey },
         JSON.stringify({ ...payload, tools: undefined }),
         controller.signal,
       );
+    }
+    if (upstream.status === 429) {
+      pauseBrain(credential.id, upstream.retryAfter);
+      throw new Error("provider_rate_limited");
     }
     if (upstream.status < 200 || upstream.status >= 300) throw new Error("gemini_error");
     const data = JSON.parse(upstream.text) as {
@@ -332,6 +367,7 @@ async function completeGemini(
 }
 
 async function completeChat(opts: {
+  brainId: BrainId;
   provider: string;
   model: string;
   apiKey: string;
@@ -353,6 +389,10 @@ async function completeChat(opts: {
     const upstream = target.pinnedIp
       ? await postPinnedJson(target.href, target.pinnedIp, headers, payload, controller.signal)
       : await postAllowed(target.href, headers, payload, controller.signal);
+    if (upstream.status === 429) {
+      pauseBrain(opts.brainId, upstream.retryAfter);
+      throw new Error("provider_rate_limited");
+    }
     if (upstream.status < 200 || upstream.status >= 300) throw new Error("provider_error");
     const data = JSON.parse(upstream.text) as { choices?: { message?: { content?: string } }[] };
     return String(data.choices?.[0]?.message?.content || "").trim();
@@ -379,16 +419,6 @@ async function postAllowed(target: string, headers: Record<string, string>, body
 async function resolveTarget(provider: string) {
   if (provider in ALLOWED) return { href: ALLOWED[provider], pinnedIp: "" };
   throw new Error("unknown_provider");
-}
-
-function groundFallback(reply: string, sources: NovaSource[], lang: Lang) {
-  if (!sources.length) return reply;
-  const heading = lang === "th" ? "## แหล่งข้อมูลสดจากเว็บ" : "## Live web sources";
-  const lines = sources.map((source) => {
-    const detail = source.excerpt || source.snippet;
-    return `- ${source.title}${detail ? `: ${detail.slice(0, 280)}` : ""}`;
-  });
-  return `${reply}\n\n${heading}\n${lines.join("\n")}`;
 }
 
 function publicSources(sources: NovaSource[]) {

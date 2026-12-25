@@ -66,14 +66,17 @@ export function normalizeSpeech(text: string) {
 
 export function findWakeCommand(transcript: string, botName: string) {
   const heard = normalizeSpeech(transcript);
-  const name = normalizeSpeech(botName);
-  if (!heard || !name) return null;
-  const index = heard.indexOf(name);
-  if (index < 0) return null;
-  const before = heard.slice(0, index).trim();
-  const after = heard.slice(index + name.length).trim();
-  if (before && !/^(hey|hi|hello|ok|okay|สวัสดี|หวัดดี|นี่|คุณ)$/.test(before)) return null;
-  return after;
+  if (!heard) return null;
+  const names = Array.from(new Set([normalizeSpeech(botName), "nova", "โนวา"].filter(Boolean)));
+  for (const name of names) {
+    const index = heard.indexOf(name);
+    if (index < 0) continue;
+    const before = heard.slice(0, index).trim();
+    const after = heard.slice(index + name.length).trim();
+    if (before && !/^(hey|hi|hello|ok|okay|สวัสดี|หวัดดี|นี่|คุณ)$/.test(before)) continue;
+    return after;
+  }
+  return null;
 }
 
 export function isMapCommand(text: string) {

@@ -1,5 +1,5 @@
 import { readJson } from "./readJson";
-import { novaFallbackReply, type NovaMapContext, type NovaMapIdea, type NovaTurn } from "./novaPersona";
+import { humanizeNovaReply, novaFallbackReply, type NovaMapContext, type NovaMapIdea, type NovaTurn } from "./novaPersona";
 import { safeHttpUrl, type NovaBrainMode, type NovaSource } from "./novaSearchShared";
 import type { Lang, ProviderConfig } from "./types";
 
@@ -33,7 +33,7 @@ export async function callNovaChat(opts: {
       mapContext: opts.mapContext,
     });
     return {
-      reply: local.reply.replace(/\n?MAP_IDEA:\s*.+$/im, "").trim(),
+      reply: humanizeNovaReply(local.reply),
       mapIdea: local.mapIdea,
       source: "fallback",
       brain: opts.brain,

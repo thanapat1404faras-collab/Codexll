@@ -769,44 +769,92 @@ img, canvas, svg { max-width: 100%; }
 
 .nova-orb {
   position: relative;
-  flex: 0 0 132px;
-  width: 132px;
-  height: 132px;
+  flex: 0 0 148px;
+  width: 148px;
+  height: 148px;
   border-radius: 50%;
-  border: 1px solid rgba(85, 230, 255, 0.28);
+  border: 0;
+  overflow: hidden;
   background:
-    radial-gradient(circle at 50% 42%, rgba(215, 247, 255, 0.9) 0 8px, rgba(85, 230, 255, 0.28) 18px, transparent 42%),
-    radial-gradient(circle at 50% 50%, #12303a, #071016 70%);
+    radial-gradient(circle at 34% 28%, rgba(255, 255, 255, 0.72), transparent 24%),
+    radial-gradient(circle at 50% 50%, #1a1030, #07060f 72%);
   display: grid;
   place-items: center;
-  box-shadow: 0 0 28px rgba(85, 230, 255, 0.12);
+  box-shadow:
+    0 0 28px rgba(92, 214, 255, 0.28),
+    0 0 64px rgba(168, 92, 255, 0.22),
+    inset 0 0 24px rgba(255, 255, 255, 0.08);
+  cursor: pointer;
+}
+
+.nova-orb-blob {
+  position: absolute;
+  width: 78px;
+  height: 78px;
+  border-radius: 50%;
+  filter: blur(10px);
+  opacity: 0.82;
+  mix-blend-mode: screen;
+  animation: nova-fluid 5.6s ease-in-out infinite;
+}
+
+.nova-orb-blob.cyan {
+  left: 18px;
+  top: 28px;
+  background: #4de4ff;
+}
+
+.nova-orb-blob.violet {
+  right: 16px;
+  top: 22px;
+  background: #8b6cff;
+  animation-delay: -1.8s;
+}
+
+.nova-orb-blob.magenta {
+  left: 38px;
+  bottom: 16px;
+  background: #ff5ad6;
+  animation-delay: -3.2s;
 }
 
 .nova-orb-core {
-  width: 22px;
-  height: 22px;
+  position: relative;
+  z-index: 1;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
-  background: #d7f7ff;
-  box-shadow: 0 0 18px rgba(85, 230, 255, 0.8);
+  background: #f4fbff;
+  box-shadow: 0 0 18px rgba(255, 255, 255, 0.85);
 }
 
 .nova-orb-ring {
   position: absolute;
-  inset: 14px;
+  inset: 12px;
   border-radius: 50%;
-  border: 1px solid rgba(85, 230, 255, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.18);
 }
 
-.nova-orb-ring.delay { inset: 28px; opacity: 0.7; }
+.nova-orb-ring.delay { inset: 26px; opacity: 0.7; }
 
 .nova-orb.idle .nova-orb-core { animation: nova-idle 3.2s ease-in-out infinite; }
 .nova-orb.listening {
-  box-shadow: 0 0 32px rgba(85, 230, 255, 0.34);
+  box-shadow:
+    0 0 36px rgba(77, 228, 255, 0.55),
+    0 0 78px rgba(139, 108, 255, 0.34);
 }
+.nova-orb.listening .nova-orb-blob { animation-duration: 2.4s; }
 .nova-orb.listening .nova-orb-ring { animation: nova-listen 1.4s ease-out infinite; }
+.nova-orb.thinking .nova-orb-blob { animation-duration: 1.8s; filter: blur(8px); }
 .nova-orb.thinking .nova-orb-ring,
 .nova-orb.thinking .nova-orb-ring.delay { animation: nova-think 2.4s linear infinite; }
+.nova-orb.speaking {
+  box-shadow:
+    0 0 40px rgba(255, 90, 214, 0.5),
+    0 0 84px rgba(77, 228, 255, 0.28);
+}
 .nova-orb.speaking .nova-orb-core { animation: nova-speak 0.55s ease-in-out infinite; }
+.nova-orb.speaking .nova-orb-blob { animation-duration: 1.2s; }
 
 .nova-wave {
   display: flex;
@@ -880,13 +928,16 @@ img, canvas, svg { max-width: 100%; }
 
 .nova-source-chip {
   display: inline-flex;
-  max-width: 100%;
+  max-width: min(280px, 100%);
   padding: 4px 9px;
   border: 1px solid var(--line);
   border-radius: 999px;
   color: var(--accent);
   text-decoration: none;
   background: color-mix(in srgb, var(--accent) 8%, transparent);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .nova-source-chip.google {
@@ -1001,6 +1052,12 @@ img, canvas, svg { max-width: 100%; }
 .nova-thread-wrap .nova-compose {
   margin: 0 16px 16px;
   width: auto;
+}
+
+@keyframes nova-fluid {
+  0%, 100% { transform: translate(0, 0) scale(1); }
+  33% { transform: translate(10px, -8px) scale(1.12); }
+  66% { transform: translate(-8px, 10px) scale(0.92); }
 }
 
 @keyframes nova-idle {

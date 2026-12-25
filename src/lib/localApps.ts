@@ -127,22 +127,15 @@ export function launchLocalApp(protocol: string) {
   const allowed = LOCAL_APPS.some((app) => app.protocol === protocol);
   if (!allowed) return false;
 
-  const iframe = document.createElement("iframe");
-  iframe.setAttribute("aria-hidden", "true");
-  iframe.tabIndex = -1;
-  iframe.style.cssText = "position:fixed;width:0;height:0;border:0;opacity:0;pointer-events:none";
-  iframe.src = protocol;
-  document.body.appendChild(iframe);
-
   const anchor = document.createElement("a");
   anchor.href = protocol;
+  anchor.target = "_blank";
   anchor.rel = "noopener noreferrer";
   anchor.style.display = "none";
   document.body.appendChild(anchor);
   anchor.click();
 
   window.setTimeout(() => {
-    iframe.remove();
     anchor.remove();
   }, 1800);
   return true;

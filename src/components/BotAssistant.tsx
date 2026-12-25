@@ -22,6 +22,15 @@ import {
   type NovaBrainMode as PrefBrainMode,
 } from "@/lib/botVoice";
 import { splitSpeechChunks } from "@/lib/ttsText";
+import { launchLocalApp } from "@/lib/localApps";
+import {
+  appOpenedReply,
+  bangkokDateReply,
+  bangkokTimeReply,
+  parseNovaCommand,
+  zoneSwitchedReply,
+  type NovaZone,
+} from "@/lib/novaCommands";
 import type { AppSettings, Lang } from "@/lib/types";
 
 type ChatMessage = {
@@ -59,6 +68,7 @@ type Props = {
   onMapName: (name: string) => void;
   onConnectCommand: () => Promise<string>;
   onSendMapIdea: (idea: NovaMapIdea) => void;
+  onSwitchZone?: (zone: NovaZone) => void;
 };
 
 export type BotAssistantHandle = {
@@ -81,6 +91,7 @@ const BotAssistant = forwardRef<BotAssistantHandle, Props>(function BotAssistant
     onMapName,
     onConnectCommand,
     onSendMapIdea,
+    onSwitchZone,
   },
   ref,
 ) {
@@ -94,6 +105,7 @@ const BotAssistant = forwardRef<BotAssistantHandle, Props>(function BotAssistant
   const [status, setStatus] = useState("");
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [copiedId, setCopiedId] = useState("");
+  const [sentIdeas, setSentIdeas] = useState<string[]>([]);
   const prefsRef = useRef(prefs);
   const nameRef = useRef(botName);
   const langRef = useRef(lang);
@@ -111,6 +123,8 @@ const BotAssistant = forwardRef<BotAssistantHandle, Props>(function BotAssistant
   const lastHeard = useRef("");
   const threadRef = useRef<HTMLDivElement | null>(null);
   const busyRef = useRef(false);
+  const speakingRef = useRef(false);
+  const converseGen = useRef(0);
 
   prefsRef.current = prefs;
   nameRef.current = botName;
@@ -312,7 +326,12 @@ const BotAssistant = forwardRef<BotAssistantHandle, Props>(function BotAssistant
   }
 
   async function handleHeard(transcript: string, fromContinuous: boolean) {
-    if (busyRef.current) return;
+    if (busyRef.current) {
+      if (!speakingRef.current) return;
+      stopPlayback();
+      speakingRef.current = false;
+      busyRef.current = false;
+    }
     const heard = transcript.trim();
     if (!heard || heard === lastHeard.current) return;
     lastHeard.current = heard;
@@ -330,7 +349,7 @@ const BotAssistant = forwardRef<BotAssistantHandle, Props>(function BotAssistant
       setMood("listening");
       if (command === null || command === "") {
         wakeArmed.current = true;
-        const greet = t(lang, `ค่ะ ${nameRef.current} พร้อมแล้ว พูดได้เลย`, `${nameRef.current} is ready. Speak now.`);
+        const greet = t(lang, `ว่าไง พูดได้เลย`, `${nameRef.current} is ready. Speak now.`);
         await reply(greet, true);
         return;
       }
@@ -343,19 +362,43 @@ const BotAssistant = forwardRef<BotAssistantHandle, Props>(function BotAssistant
 
   async function converse(text: string) {
     const clean = text.trim();
-    if (!clean || busyRef.current) return;
+    if (!clean) return;
+    if (busyRef.current) interruptSpeech();
+    const gen = ++converseGen.current;
     busyRef.current = true;
+    stopPlayback();
     stopRecognition();
     const userMessage: ChatMessage = { id: `${Date.now()}-u`, role: "user", text: clean };
     const nextMessages = [...messagesRef.current, userMessage];
     setMessages(nextMessages);
     setMood("thinking");
-    setStatus(t(langRef.current, `${nameRef.current} กำลังคิดเชิงลึก...`, `${nameRef.current} is reasoning...`));
+    setStatus(t(langRef.current, `${nameRef.current} กำลังคิด...`, `${nameRef.current} is thinking...`));
 
     try {
       if (isConnectCommand(clean)) {
         const spoken = await onConnectCommand();
+        if (gen !== converseGen.current) return;
         await reply(spoken, true);
+        return;
+      }
+      const command = parseNovaCommand(clean);
+      const turnLangNow = detectNovaLang(clean, langRef.current);
+      if (command?.type === "app") {
+        launchLocalApp(command.app.protocol);
+        await reply(appOpenedReply(command.app, turnLangNow), true);
+        return;
+      }
+      if (command?.type === "zone") {
+        onSwitchZone?.(command.zone);
+        await reply(zoneSwitchedReply(command.zone, turnLangNow), true);
+        return;
+      }
+      if (command?.type === "time") {
+        await reply(bangkokTimeReply(turnLangNow), true);
+        return;
+      }
+      if (command?.type === "date") {
+        await reply(bangkokDateReply(turnLangNow), true);
         return;
       }
       const spokenName = extractSpokenMapName(clean);
@@ -363,7 +406,7 @@ const BotAssistant = forwardRef<BotAssistantHandle, Props>(function BotAssistant
       const remainder = spokenName ? stripSpokenMapName(clean) : clean;
       if (spokenName && !remainder) {
         await reply(
-          t(langRef.current, `ตั้งชื่อแมพเป็น ${spokenName} แล้วค่ะ ไปต่อในโซนสร้างแมพได้เลย`, `The map name is now ${spokenName}. Continue in the Map Builder when you are ready.`),
+          t(langRef.current, `ตั้งชื่อแมพเป็น ${spokenName} แล้วนะ`, `The map name is now ${spokenName}.`),
           true,
         );
         return;
@@ -384,7 +427,7 @@ const BotAssistant = forwardRef<BotAssistantHandle, Props>(function BotAssistant
         lang: turnLang,
         config: resolveProvider(settingsNow, "director"),
         brain: prefsRef.current.brainMode,
-        liveSearch: prefsRef.current.liveSearch,
+        liveSearch: command?.type === "search" ? true : prefsRef.current.liveSearch,
         keys: settingsNow.demoForced
           ? { gemini: "", openai: "", grok: "" }
           : {
@@ -400,10 +443,13 @@ const BotAssistant = forwardRef<BotAssistantHandle, Props>(function BotAssistant
               serperKey: settingsNow.serperKey || "",
             },
       });
+      if (gen !== converseGen.current) return;
       await reply(stripMapIdea(result.reply), true, result.mapIdea, result.sources, result.brainsUsed, result.googleSearchUrl);
     } finally {
-      busyRef.current = false;
-      resumeListening();
+      if (gen === converseGen.current) {
+        busyRef.current = false;
+        resumeListening();
+      }
     }
   }
 
@@ -418,8 +464,11 @@ const BotAssistant = forwardRef<BotAssistantHandle, Props>(function BotAssistant
     const clean = stripMapIdea(text);
     setMessages((prev) => [...prev, { id: `${Date.now()}-b`, role: "assistant", text: clean, mapIdea, sources, brainsUsed, googleSearchUrl }]);
     if (speakOut && !prefsRef.current.muted) {
+      speakingRef.current = true;
       setMood("speaking");
+      setStatus(t(langRef.current, `${nameRef.current} กำลังพูด`, `${nameRef.current} is speaking`));
       await speak(clean, prefsRef.current.speechLang);
+      speakingRef.current = false;
     }
     setMood(prefsRef.current.liveVoice || prefsRef.current.wakeMode ? "listening" : "idle");
     setStatus(
@@ -436,7 +485,9 @@ const BotAssistant = forwardRef<BotAssistantHandle, Props>(function BotAssistant
   }
 
   function interruptSpeech() {
+    converseGen.current += 1;
     stopPlayback();
+    speakingRef.current = false;
     busyRef.current = false;
     setMood("listening");
     setStatus(t(langRef.current, "ขัดจังหวะแล้ว กำลังฟังใหม่", "Interrupted. Listening again."));
@@ -562,14 +613,17 @@ const BotAssistant = forwardRef<BotAssistantHandle, Props>(function BotAssistant
   }
 
   async function testVoice() {
+    if (busyRef.current || speakingRef.current) {
+      interruptSpeech();
+    }
     if (prefsRef.current.muted) {
       setStatus(t(lang, "เปิดเสียงก่อน แล้วค่อยกดทดสอบเสียง", "Turn voice on before testing."));
       return;
     }
     const phrase =
       prefsRef.current.speechLang === "en-US"
-        ? `Hello, I am ${botName}, a Year 3026 cognitive AI. I am ready to talk.`
-        : `สวัสดีค่ะ ฉันคือ ${botName} ปัญญาประดิษฐ์จากปี 3026 พร้อมคุยกับคุณแล้วค่ะ`;
+        ? `Hey, I'm ${botName}. Ready when you are.`
+        : `ว่าไง ฉันเอง ${botName} พร้อมคุยแล้ว นะ`;
     setMood("speaking");
     setStatus(t(lang, "กำลังเล่นเสียงทดสอบ", "Playing the test voice"));
     await speak(phrase, prefsRef.current.speechLang);
@@ -597,6 +651,7 @@ const BotAssistant = forwardRef<BotAssistantHandle, Props>(function BotAssistant
 
   useImperativeHandle(ref, () => ({
     speakLine: async (text: string) => {
+      if (busyRef.current || speakingRef.current) interruptSpeech();
       await reply(text, true);
     },
     submitText: async (text: string) => {
@@ -625,7 +680,7 @@ const BotAssistant = forwardRef<BotAssistantHandle, Props>(function BotAssistant
     mood === "listening"
       ? t(lang, "กำลังฟัง", "Listening")
       : mood === "thinking"
-        ? t(lang, "กำลังคิดเชิงควอนตัม", "Quantum reasoning")
+        ? t(lang, "กำลังคิด", "Thinking")
         : mood === "speaking"
           ? t(lang, "กำลังพูด", "Speaking")
           : t(lang, "พร้อม", "Idle");
@@ -633,7 +688,7 @@ const BotAssistant = forwardRef<BotAssistantHandle, Props>(function BotAssistant
   return (
     <section className="nova-studio-panel">
       <aside className="nova-presence">
-        <p className="nova-kicker">{t(lang, "Year 3026 Quantum Cognitive AI", "Year 3026 Quantum Cognitive AI")}</p>
+        <p className="nova-kicker">{t(lang, "NOVA Voice", "NOVA Voice")}</p>
         <div className="nova-name-row">
           <input
             value={draftName}
@@ -663,14 +718,13 @@ const BotAssistant = forwardRef<BotAssistantHandle, Props>(function BotAssistant
               interruptSpeech();
               return;
             }
-            if (prefs.liveVoice) updatePrefs({ liveVoice: false });
-            else {
-              updatePrefs({ liveVoice: true, wakeMode: false });
-              startPushToTalk();
-            }
+            startPushToTalk();
           }}
-          aria-label={t(lang, "เปิดหรือปิดโหมดคุยด้วยเสียง", "Toggle live voice")}
+          aria-label={t(lang, "แตะเพื่อพูดกับ NOVA", "Tap to talk to NOVA")}
         >
+          <span className="nova-orb-blob cyan" />
+          <span className="nova-orb-blob violet" />
+          <span className="nova-orb-blob magenta" />
           <span className="nova-orb-core" />
           <span className="nova-orb-ring" />
           <span className="nova-orb-ring delay" />
@@ -682,8 +736,8 @@ const BotAssistant = forwardRef<BotAssistantHandle, Props>(function BotAssistant
         <p className="nova-persona">
           {t(
             lang,
-            "ระดับ ดร. จากอนาคต 1,000 ปีข้างหน้า · คิดลึก เป็นระบบ และคุยได้ทุกเรื่อง",
-            "PhD-level intelligence from 1,000 years ahead · deep, structured, and open to any topic",
+            "คุยสั้น ชัด และเป็นกันเอง แตะลูกแก้วแล้วพูดได้เลย",
+            "Short, warm, and ready. Tap the orb and talk.",
           )}
         </p>
 
@@ -707,6 +761,18 @@ const BotAssistant = forwardRef<BotAssistantHandle, Props>(function BotAssistant
             disabled={mood !== "speaking" && mood !== "thinking"}
           >
             {t(lang, "ขัดจังหวะ / พูดแทรก", "Interrupt")}
+          </button>
+          <button
+            type="button"
+            className={`pill ${prefs.wakeMode ? "on" : ""}`}
+            onClick={() => {
+              const next = !prefs.wakeMode;
+              updatePrefs({ wakeMode: next, liveVoice: next ? false : prefs.liveVoice });
+              if (next) startListeningLoop();
+              else if (!prefs.liveVoice) stopRecognition();
+            }}
+          >
+            {t(lang, "เรียกชื่อ NOVA (Hey NOVA / หวัดดี NOVA)", "Hey NOVA wake word")}
           </button>
         </div>
 
@@ -837,8 +903,20 @@ const BotAssistant = forwardRef<BotAssistantHandle, Props>(function BotAssistant
                 </p>
               ) : null}
               {message.mapIdea ? (
-                <button type="button" className="nova-bridge" onClick={() => onSendMapIdea(message.mapIdea!)}>
-                  {t(lang, "ส่งแนวคิดนี้ไปโซนสร้างแมพ", "Send this idea to the Map Builder")}
+                <button
+                  type="button"
+                  className="nova-bridge"
+                  disabled={sentIdeas.includes(`${message.mapIdea.name}|${message.mapIdea.prompt}`)}
+                  onClick={() => {
+                    const key = `${message.mapIdea!.name}|${message.mapIdea!.prompt}`;
+                    if (sentIdeas.includes(key)) return;
+                    setSentIdeas((prev) => [...prev, key]);
+                    onSendMapIdea(message.mapIdea!);
+                  }}
+                >
+                  {sentIdeas.includes(`${message.mapIdea.name}|${message.mapIdea.prompt}`)
+                    ? t(lang, "ส่งไปให้ Map Builder แล้ว", "Already sent to Map Builder")
+                    : t(lang, "ไอเดียนี้น่าสนใจนะ ส่งไปให้ Map Builder สร้างต่อเลยไหม?", "This idea looks good. Send it to Map Builder?")}
                 </button>
               ) : null}
             </article>
@@ -882,8 +960,8 @@ function greetingMessage(botName: string, lang: Lang): ChatMessage {
     role: "assistant",
     text: t(
       lang,
-      `สวัสดีค่ะ ฉันคือ ${botName} ปัญญาประดิษฐ์เชิงควอนตัมจากปี 3026\n\nคุยกับฉันได้ทุกเรื่อง ทั้งวิทยาศาสตร์ โค้ด การออกแบบเกม หรือเรื่องทั่วไป พิมพ์หรือเปิดโหมดเสียงสดได้เลย`,
-      `Hello. I am ${botName}, a Year 3026 quantum cognitive AI.\n\nAsk me anything: science, code, game design, or everyday conversation. Type, or turn on live voice.`,
+      `ว่าไง ฉันเอง ${botName} คุยเล่นก็ได้ ถามจริงจังก็ได้ พิมพ์มาได้เลย`,
+      `Hey, I'm ${botName}. Casual or serious, just type whenever.`,
     ),
   };
 }

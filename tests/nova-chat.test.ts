@@ -3,6 +3,15 @@ import test from "node:test";
 import { POST } from "../src/app/api/nova-chat/route.ts";
 import { novaFallbackReply, novaSystemPrompt, stripMapIdea } from "../src/lib/novaPersona.ts";
 import {
+  appOpenedReply,
+  bangkokDateReply,
+  bangkokTimeReply,
+  parseNovaCommand,
+  zoneSwitchedReply,
+} from "../src/lib/novaCommands.ts";
+import { findWakeCommand } from "../src/lib/botVoice.ts";
+import { cleanSpeechText } from "../src/lib/ttsText.ts";
+import {
   deepWebSearch,
   extractReadableText,
   extractUserUrls,
@@ -16,14 +25,30 @@ import {
 } from "../src/lib/novaSearch.ts";
 import { splitSpeechChunks } from "../src/lib/ttsText.ts";
 
-test("NOVA fallback remembers a name and answers in Thai beyond a one-liner", () => {
+test("NOVA fallback talks casually and still remembers a name", () => {
+  const hello = novaFallbackReply({
+    botName: "NOVA",
+    lang: "th",
+    messages: [{ role: "user", content: "หวัดดี" }],
+  });
+  assert.ok(hello.reply.length < 80);
+  assert.doesNotMatch(hello.reply, /3026|Quantum|ระบบประมวลผล|Tri-Core|แหล่งข้อมูลสด/);
+  assert.doesNotMatch(hello.reply, /^[-*]\s/m);
+
+  const bored = novaFallbackReply({
+    botName: "NOVA",
+    lang: "th",
+    messages: [{ role: "user", content: "เบื่อจังทำไรดี" }],
+  });
+  assert.match(bored.reply, /เบื่อ|พัก|ทำ/);
+  assert.ok(bored.reply.length < 180);
+
   const first = novaFallbackReply({
     botName: "NOVA",
     lang: "th",
     messages: [{ role: "user", content: "ฉันชื่อมิน ช่วยอธิบายแรงโน้มถ่วงหน่อย" }],
   });
   assert.match(first.reply, /แรงโน้มถ่วง|นิวตัน|ไอน์สไตน์/);
-  assert.ok(first.reply.length > 180);
   assert.equal(first.mapIdea, null);
 
   const second = novaFallbackReply({
@@ -36,7 +61,6 @@ test("NOVA fallback remembers a name and answers in Thai beyond a one-liner", ()
     ],
   });
   assert.match(second.reply, /มิน/);
-  assert.ok(second.reply.length > 80);
 });
 
 test("NOVA fallback proposes a transferable map idea", () => {
@@ -51,16 +75,18 @@ test("NOVA fallback proposes a transferable map idea", () => {
   assert.doesNotMatch(stripMapIdea(result.reply), /MAP_IDEA:/);
 });
 
-test("NOVA system prompt is Year 3026 and keeps zones separate", () => {
+test("NOVA system prompt stays human and keeps zones separate", () => {
   const prompt = novaSystemPrompt({
     botName: "NOVA",
     lang: "th",
     mapContext: { fileName: "user-real-studio.rbxl", mapName: "เมืองอนาคต" },
   });
-  assert.match(prompt, /3026/);
-  assert.match(prompt, /PhD|scientist/i);
+  assert.match(prompt, /warm, sharp friend/i);
+  assert.match(prompt, /PhD-deep/);
+  assert.match(prompt, /Siri-like 1 to 2 sentence/);
   assert.match(prompt, /MAP_IDEA/);
   assert.match(prompt, /user-real-studio\.rbxl/);
+  assert.doesNotMatch(prompt, /Year 3026 Quantum Cognitive AI/);
 });
 
 test("speech chunks start short enough for quick Thai playback", () => {
@@ -69,6 +95,15 @@ test("speech chunks start short enough for quick Thai playback", () => {
   );
   assert.ok(chunks.length >= 2);
   assert.ok(chunks.every((chunk) => chunk.length <= 180));
+});
+
+test("speech cleaner strips markdown, links, and symbols", () => {
+  const spoken = cleanSpeechText("**หวัดดี** ดู [เอกสาร](https://create.roblox.com/docs) แล้ว `print(1)` ✨");
+  assert.equal(spoken.includes("**"), false);
+  assert.equal(spoken.includes("https://"), false);
+  assert.equal(spoken.includes("`"), false);
+  assert.match(spoken, /หวัดดี/);
+  assert.match(spoken, /เอกสาร/);
 });
 
 test("nova-chat returns JSON fallback without an API key", async () => {
@@ -89,15 +124,92 @@ test("nova-chat returns JSON fallback without an API key", async () => {
   const data = (await response.json()) as { reply?: string; source?: string; sources?: { url?: string }[]; googleSearchUrl?: string };
   assert.equal(response.status, 200);
   assert.equal(data.source, "fallback");
-  assert.match(data.reply || "", /Roblox|เซิร์ฟเวอร์|Workspace/);
-  assert.ok((data.reply || "").length > 120);
+  assert.match(data.reply || "", /Roblox|เซิร์ฟเวอร์|Workspace|Creator Hub/);
+  assert.doesNotMatch(data.reply || "", /แหล่งข้อมูลสดจากเว็บ|ระบบประมวลผล|Tri-Core|รับทราบคำสั่ง|Documentation index|For Agents/);
+  assert.ok((data.reply || "").length > 40);
   assert.ok(Array.isArray(data.sources));
   assert.match(data.googleSearchUrl || "", /^https:\/\/www\.google\.com\/search\?/);
 });
 
+test("nova-chat keeps casual Thai chat short and human", async () => {
+  const response = await POST(
+    new Request("http://127.0.0.1/api/nova-chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        botName: "NOVA",
+        lang: "th",
+        brain: "fusion",
+        liveSearch: true,
+        messages: [{ role: "user", content: "หวัดดี" }],
+      }),
+    }) as never,
+  );
+  const data = (await response.json()) as { reply?: string; sources?: unknown[] };
+  assert.equal(response.status, 200);
+  assert.ok((data.reply || "").length < 80);
+  assert.doesNotMatch(data.reply || "", /3026|แหล่งข้อมูลสด|[-*]\s+\*\*/);
+  assert.equal((data.sources || []).length, 0);
+});
+
+test("NOVA commands open apps, switch zones, and answer Bangkok time", () => {
+  const discord = parseNovaCommand("เปิด Discord");
+  assert.equal(discord?.type, "app");
+  if (discord?.type === "app") {
+    assert.equal(discord.app.protocol, "discord://");
+    assert.equal(appOpenedReply(discord.app, "th"), "เปิด Discord ให้แล้วนะ");
+  }
+  assert.equal(parseNovaCommand("เปิด Roblox Studio")?.type, "app");
+  assert.equal(parseNovaCommand("เปิด LINE")?.type, "app");
+  assert.equal(parseNovaCommand("เปิด VS Code")?.type, "app");
+  assert.equal(parseNovaCommand("เปิด Antigravity")?.type, "app");
+  assert.equal(parseNovaCommand("เปิด Steam")?.type, "app");
+  assert.equal(parseNovaCommand("เปิด TikTok LIVE Studio")?.type, "app");
+  assert.equal(parseNovaCommand("เปิด Roblox")?.type, "app");
+  assert.equal(parseNovaCommand("เปิด Grok Bot")?.type, "app");
+  const studio = parseNovaCommand("เปิด Roblox Studio");
+  const player = parseNovaCommand("เปิด Roblox");
+  assert.equal(studio?.type === "app" ? studio.app.id : "", "roblox-studio");
+  assert.equal(player?.type === "app" ? player.app.id : "", "roblox-player");
+  assert.deepEqual(parseNovaCommand("ไปโซนสร้างแมพ"), { type: "zone", zone: "map" });
+  assert.deepEqual(parseNovaCommand("เปิดหน้าแอป"), { type: "zone", zone: "apps" });
+  assert.equal(zoneSwitchedReply("map", "th"), "ไปโซนสร้างแมพให้แล้วนะ");
+  assert.equal(parseNovaCommand("กี่โมงแล้ว")?.type, "time");
+  assert.equal(parseNovaCommand("วันนี้วันอะไร")?.type, "date");
+  assert.match(bangkokTimeReply("th", new Date("2026-12-25T07:53:00Z")), /14:53/);
+  assert.match(bangkokDateReply("th", new Date("2026-12-25T07:53:00Z")), /วันศุกร์|25/);
+  assert.equal(parseNovaCommand("ค้นหา อากาศกรุงเทพ")?.type, "search");
+  assert.equal(findWakeCommand("หวัดดี NOVA เปิด Discord", "NOVA"), "เปิด discord");
+  assert.equal(findWakeCommand("Hey NOVA", "NOVA"), "");
+});
+
+test("nova-chat answers live Bangkok time without searching", async () => {
+  const response = await POST(
+    new Request("http://127.0.0.1/api/nova-chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        botName: "NOVA",
+        lang: "th",
+        brain: "fusion",
+        liveSearch: true,
+        messages: [{ role: "user", content: "กี่โมงแล้ว" }],
+      }),
+    }) as never,
+  );
+  const data = (await response.json()) as { reply?: string; sources?: unknown[] };
+  assert.equal(response.status, 200);
+  assert.match(data.reply || "", /ตอนนี้ .+ ตามเวลาไทย/);
+  assert.equal((data.sources || []).length, 0);
+});
+
 test("live search helpers keep only safe source links", () => {
   assert.equal(needsLiveSearch("สวัสดี", "fusion", true), false);
+  assert.equal(needsLiveSearch("เบื่อจังทำไรดี", "fusion", true), false);
+  assert.equal(needsLiveSearch("อยากทำแมพแนวไซเบอร์พังก์", "fusion", true), false);
   assert.equal(needsLiveSearch("อธิบายเอกสาร Roblox Studio ล่าสุด", "fusion", true), true);
+  assert.equal(needsLiveSearch("อากาศวันนี้กรุงเทพ", "fusion", true), true);
+  assert.equal(needsLiveSearch("กี่โมงแล้ว", "fusion", true), false);
   assert.equal(safeHttpUrl("javascript:alert(1)"), "");
   assert.deepEqual(extractUserUrls("อ่าน https://create.roblox.com/docs/studio/setup ให้หน่อย"), [
     "https://create.roblox.com/docs/studio/setup",

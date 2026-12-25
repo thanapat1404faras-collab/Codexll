@@ -148,6 +148,7 @@ export default function StudioApp() {
   const [quotaPause, setQuotaPause] = useState<{ agent: AgentId; studio: "grok" | "codex"; retryAfter: number | null; until: number | null } | null>(null);
   const [quotaLeft, setQuotaLeft] = useState<number | null>(null);
   const botRef = useRef<BotAssistantHandle>(null);
+  const lastMapIdeaRef = useRef("");
   const pausedRef = useRef(false);
   const stopRef = useRef(false);
   const gateRef = useRef<(() => void) | null>(null);
@@ -790,6 +791,13 @@ export default function StudioApp() {
   }
 
   function sendMapIdea(idea: NovaMapIdea) {
+    const key = `${idea.name}|${idea.prompt}`;
+    if (lastMapIdeaRef.current === key) {
+      setZone("map");
+      setToast(t(lang, "แนวคิดนี้ส่งไปแล้ว ตรวจแล้วกดสร้างแมพได้เลย", "This idea is already in the Map Builder. Review it, then build when ready."));
+      return;
+    }
+    lastMapIdeaRef.current = key;
     if (idea.name) setMapName(idea.name);
     if (idea.prompt) setPrompt(idea.prompt);
     setZone("map");
@@ -1336,6 +1344,7 @@ export default function StudioApp() {
           }}
           onMapName={(name) => setMapName(name)}
           onSendMapIdea={sendMapIdea}
+          onSwitchZone={(next) => setZone(next)}
         />
       </section>
 

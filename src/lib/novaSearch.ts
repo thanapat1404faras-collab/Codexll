@@ -28,10 +28,20 @@ export function needsLiveSearch(text: string, mode: NovaBrainMode, enabled: bool
   const clean = text.replace(/\s+/g, " ").trim();
   if (extractUserUrls(clean).length) return true;
   if (clean.length < 8) return false;
-  if (/^(สวัสดี|หวัดดี|hello|hi|hey)\b/i.test(clean) && clean.length < 42) return false;
-  if (mode === "google" || mode === "fusion") return true;
-  return /(\?|ล่าสุด|วันนี้|ข่าว|ค้น|วิจัย|เอกสาร|docs|documentation|roblox|คืออะไร|what is|how to|อธิบาย|latest|current|update|wiki|ราคา|research|\.com)/i.test(
-    clean,
+  if (isCasualSearchSkip(clean)) return false;
+  if (/(กี่โมง|เวลาเท่าไหร่|วันนี้วันอะไร|วันที่เท่าไหร่|what time|today'?s date)/i.test(clean)) return false;
+  if (/(\?|ล่าสุด|วันนี้|ข่าว|ค้น|วิจัย|เอกสาร|docs|documentation|คืออะไร|what is|how to|อธิบาย|latest|current|update|wiki|ราคา|research|\.com|google|เสิร์ช|ค้นหา|อากาศ|weather)/i.test(clean)) {
+    return true;
+  }
+  if ((mode === "google" || mode === "fusion") && /(roblox|สตูดิโอ|luau|blender|ข่าว|อัปเดต)/i.test(clean) && clean.length >= 16) {
+    return true;
+  }
+  return false;
+}
+
+function isCasualSearchSkip(text: string) {
+  return /^(สวัสดี|หวัดดี|ดีจ้า|ว่าไง|hello|hi|hey|ทำไรอยู่|ทำอะไรอยู่|เบื่อ|เหนื่อย|เครียด|ง่วง|หิว|กินข้าว|ไม่สนุก|ตลก|เศร้า|ดีใจ|อยากทำแมพ|ทำแมพ)/i.test(
+    text,
   );
 }
 
@@ -188,27 +198,45 @@ export function searchQueryFromUser(text: string) {
   if (/เอกสาร|คู่มือ|docs|documentation/i.test(clean)) extras.push("documentation");
   if (/ล่าสุด|latest|update/i.test(clean)) extras.push("latest");
   if (/luau/i.test(clean)) extras.push("Luau");
+  if (/อากาศ|weather/i.test(clean)) extras.push("Bangkok weather today");
+  const stripped = clean
+    .replace(/^(?:ค้นหา|ค้น|search(?: for)?|google)\s+/i, "")
+    .replace(/อากาศกรุงเทพ/g, "อากาศ กรุงเทพ")
+    .trim();
   const expanded = [...new Set([...latin, ...extras])].join(" ").trim();
-  if (/[\u0E00-\u0E7F]/.test(clean)) return clean.slice(0, 180);
-  return (expanded || clean).slice(0, 180);
+  if (/[\u0E00-\u0E7F]/.test(stripped || clean)) {
+    const weather = /อากาศ|weather/i.test(clean) ? " อากาศ กรุงเทพ วันนี้ Bangkok weather" : "";
+    return `${stripped || clean}${weather}`.replace(/\s+/g, " ").trim().slice(0, 180);
+  }
+  return (expanded || stripped || clean).slice(0, 180);
 }
 
 export function rankSources(sources: NovaSource[], query: string) {
-  const tokens = [...query.toLowerCase().matchAll(/[\p{L}\p{N}]{2,}/gu)].map((match) => match[0]);
+  const stop = new Set(["ค้นหา", "search", "google", "วันนี้", "หน่อย", "ให้หน่อย", "the", "and", "for"]);
+  const tokens = [...query.toLowerCase().matchAll(/[\p{L}\p{N}]{2,}/gu)]
+    .map((match) => match[0])
+    .filter((token) => !stop.has(token));
   const scored = sources.map((source) => {
     const hay = `${source.title} ${source.url} ${source.snippet} ${source.excerpt || ""}`.toLowerCase();
-    let score = 0;
+    let tokenScore = 0;
     for (const token of tokens) {
-      if (token.length > 2 && hay.includes(token)) score += 3;
+      if (token.length > 2 && hay.includes(token)) tokenScore += 3;
+      else if (/[\u0E00-\u0E7F]/.test(token) && token.length > 8) {
+        for (const piece of ["อากาศ", "กรุงเทพ", "อุณหภูมิ", "พยากรณ์", "roblox", "สตูดิโอ"]) {
+          if (token.includes(piece) && hay.includes(piece)) tokenScore += 2;
+        }
+      }
     }
-    if (/create\.roblox\.com\/docs|wikipedia\.org/i.test(source.url)) score += 8;
-    else if (/create\.roblox\.com|help\.roblox\.com/i.test(source.url)) score += 4;
-    if (/\/login|play\.google\.com|apps\.apple\.com/i.test(source.url)) score -= 8;
+    let score = tokenScore;
+    if (tokenScore > 0 && /create\.roblox\.com\/docs|wikipedia\.org/i.test(source.url)) score += 8;
+    else if (tokenScore > 0 && /create\.roblox\.com|help\.roblox\.com/i.test(source.url)) score += 4;
+    if (/\/login|\/settings\/|play\.google\.com|apps\.apple\.com|microsoft\.com\/store/i.test(source.url)) score -= 8;
     if (/^https?:\/\/(www\.)?roblox\.com\/?$/i.test(source.url)) score -= 2;
-    return { source, score };
+    if (/อากาศ|weather|temperature|อุณหภูมิ/i.test(query) && /weather|อากาศ|อุณหภูมิ|°c|open-meteo/i.test(hay)) score += 10;
+    return { source, score, tokenScore };
   });
-  const positive = scored.filter((item) => item.score > 0);
-  const pool = positive.length ? positive : scored;
+  const matched = scored.filter((item) => item.tokenScore > 0 || item.score > 0);
+  const pool = matched.length ? matched : scored;
   return pool.sort((a, b) => b.score - a.score).map((item) => item.source);
 }
 
@@ -239,6 +267,7 @@ export async function deepWebSearch(query: string, keys: NovaSearchKeys = {}): P
   const serperKey = cleanKey(keys.serperKey) || cleanKey(process.env.SERPER_API_KEY);
 
   const settled = await Promise.allSettled([
+    /อากาศ|weather/i.test(original) ? fetchBangkokWeather() : Promise.resolve([] as NovaSource[]),
     fetchGoogleHtml(original || webQuery, thai ? "th" : "en"),
     fetchGoogleNews(webQuery, thai),
     fetchDuckDuckGo(original || webQuery),
@@ -251,7 +280,12 @@ export async function deepWebSearch(query: string, keys: NovaSearchKeys = {}): P
   ]);
 
   const collected = settled.flatMap((item) => (item.status === "fulfilled" ? item.value : []));
-  const ranked = rankSources(dedupeSources(collected), `${original} ${webQuery}`).slice(0, 8);
+  const rankedAll = rankSources(dedupeSources(collected), `${original} ${webQuery}`);
+  const ranked = (
+    /อากาศ|weather/i.test(original)
+      ? rankedAll.filter((source) => /อากาศ|weather|อุณหภูมิ|forecast|พยากรณ์|open-meteo|อุตุ/i.test(`${source.title} ${source.url} ${source.snippet}`))
+      : rankedAll
+  ).slice(0, 8);
   const pageTargets = dedupeUrls([...pasted, ...ranked.filter(isHighValuePage).map((source) => source.url)]).slice(0, 3);
   const pages = await Promise.allSettled(pageTargets.map((url) => readPublicPage(url)));
   const excerpts = new Map<string, { title: string; text: string }>();
@@ -299,6 +333,43 @@ export function formatSearchContext(sources: NovaSource[]) {
       return `${index + 1}. ${source.title} — ${body} (${source.url})`;
     }),
   ].join("\n");
+}
+
+async function fetchBangkokWeather(): Promise<NovaSource[]> {
+  const href =
+    "https://api.open-meteo.com/v1/forecast?latitude=13.7563&longitude=100.5018&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m&timezone=Asia%2FBangkok";
+  const text = await fetchText(href, "application/json");
+  if (!text) return [];
+  try {
+    const data = JSON.parse(text) as {
+      current?: { temperature_2m?: number; relative_humidity_2m?: number; weather_code?: number; wind_speed_10m?: number };
+    };
+    const current = data.current;
+    if (!current || typeof current.temperature_2m !== "number") return [];
+    const sky = weatherLabel(current.weather_code);
+    const snippet = `กรุงเทพตอนนี้ ${sky} อุณหภูมิ ${current.temperature_2m}°C ความชื้น ${current.relative_humidity_2m ?? "-"}% ลม ${current.wind_speed_10m ?? "-"} กม./ชม.`;
+    return [
+      {
+        title: "สภาพอากาศกรุงเทพตอนนี้",
+        url: "https://open-meteo.com/",
+        snippet,
+        excerpt: snippet,
+      },
+    ];
+  } catch {
+    return [];
+  }
+}
+
+function weatherLabel(code: number | undefined) {
+  if (code === 0) return "ฟ้าโปร่ง";
+  if (code === 1 || code === 2) return "มีเมฆบางส่วน";
+  if (code === 3) return "เมฆมาก";
+  if (code === 45 || code === 48) return "มีหมอก";
+  if (code !== undefined && code >= 51 && code <= 67) return "มีฝน";
+  if (code !== undefined && code >= 80 && code <= 82) return "มีฝนตกเป็นช่วง";
+  if (code !== undefined && code >= 95) return "มีพายุฝนฟ้าคะนอง";
+  return "อากาศเปลี่ยนแปลงได้";
 }
 
 async function fetchGoogleHtml(query: string, lang: "th" | "en") {
