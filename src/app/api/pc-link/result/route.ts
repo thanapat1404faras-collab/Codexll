@@ -1,5 +1,5 @@
 import { reportPcResult } from "@/lib/pcLink";
-import { pcLinkBody, pcLinkError, pcLinkRate } from "@/lib/pcLinkHttp";
+import { pcLinkBody, pcLinkError, pcLinkRate, requirePcLinkToken } from "@/lib/pcLinkHttp";
 import { privateJson } from "@/lib/requireViewer";
 
 export const runtime = "nodejs";
@@ -12,9 +12,11 @@ export async function POST(req: Request) {
     32_000,
   );
   if ("error" in parsed) return parsed.error;
+  const auth = requirePcLinkToken(req, parsed.body);
+  if ("error" in auth) return auth.error;
   try {
     const result = await reportPcResult({
-      token: String(parsed.body.token || ""),
+      token: auth.token,
       commandId: parsed.body.commandId,
       ok: parsed.body.ok,
       message: parsed.body.message,

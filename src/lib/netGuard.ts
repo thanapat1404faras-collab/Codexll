@@ -5,8 +5,25 @@ import net from "node:net";
 
 const hits = new Map<string, { count: number; start: number }>();
 
+export function requestClientKey(req: Request) {
+  const forwarded = String(req.headers.get("x-forwarded-for") || "")
+    .split(",")[0]
+    ?.trim();
+  const real = String(req.headers.get("x-real-ip") || "").trim();
+  return (forwarded || real || "local").slice(0, 80) || "local";
+}
+
+export function allowClientRequest(req: Request, bucket: string, max: number, windowMs = 60_000) {
+  return allowRequest(`${bucket}:${requestClientKey(req)}`, max, windowMs);
+}
+
 export function allowRequest(bucket: string, max: number, windowMs = 60_000) {
   const now = Date.now();
+  if (hits.size > 4000) {
+    for (const [key, value] of hits) {
+      if (now - value.start > windowMs) hits.delete(key);
+    }
+  }
   const cur = hits.get(bucket);
   if (!cur || now - cur.start > windowMs) {
     hits.set(bucket, { count: 1, start: now });

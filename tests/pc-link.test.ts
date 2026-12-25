@@ -220,4 +220,43 @@ test("PC Link relay pairs, queues a safe command, and reports the result", async
   assert.equal(phone.status, 200);
   assert.equal(phoneBody.deviceToken, session.deviceToken);
   assert.equal(phoneBody.pairCode, session.pairCode);
+
+  const openCommand = await command(
+    new Request("http://127.0.0.1/api/pc-link/command", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "open_app", appName: "Blender" }),
+    }),
+  );
+  assert.equal(openCommand.status, 401);
+
+  const openBeat = await heartbeat(
+    new Request("http://127.0.0.1/api/pc-link/heartbeat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pcName: "KAIZEN" }),
+    }),
+  );
+  assert.equal(openBeat.status, 401);
+
+  const openPoll = await poll(new Request("http://127.0.0.1/api/pc-link/poll"));
+  assert.equal(openPoll.status, 401);
+
+  const openResult = await result(
+    new Request("http://127.0.0.1/api/pc-link/result", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ commandId: "x", ok: true }),
+    }),
+  );
+  assert.equal(openResult.status, 401);
+
+  const badToken = await command(
+    new Request("http://127.0.0.1/api/pc-link/command", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: "not-a-real-token", action: "list_running_apps" }),
+    }),
+  );
+  assert.equal(badToken.status, 401);
 });

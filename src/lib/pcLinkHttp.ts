@@ -1,19 +1,21 @@
-import { allowRequest, readJsonLimited } from "./netGuard";
+import { allowClientRequest, allowRequest, readJsonLimited } from "./netGuard";
 import { privateJson } from "./requireViewer";
 
 export const PC_LINK_COOKIE = "nova_pc_link";
+export const PC_LINK_TOKEN_RE = /^[a-f0-9]{48}$/;
 
 export function pcLinkRate(bucket: string, max: number, req?: Request) {
-  const key = req ? `${bucket}:${clientIp(req)}` : bucket;
-  if (allowRequest(key, max)) return null;
+  const allowed = req ? allowClientRequest(req, bucket, max) : allowRequest(bucket, max);
+  if (allowed) return null;
   return privateJson({ error: "rate_limited" }, 429);
 }
 
-function clientIp(req: Request) {
-  const forwarded = String(req.headers.get("x-forwarded-for") || "")
-    .split(",")[0]
-    ?.trim();
-  return forwarded || String(req.headers.get("x-real-ip") || "").trim() || "local";
+export function requirePcLinkToken(req: Request, body?: Record<string, unknown> | null) {
+  const token = readPcLinkToken(req, body).trim().toLowerCase();
+  if (!PC_LINK_TOKEN_RE.test(token)) {
+    return { error: pcLinkJson({ error: "invalid_token" }, 401) };
+  }
+  return { token };
 }
 
 export async function pcLinkBody<T>(req: Request, maxBytes = 48_000) {

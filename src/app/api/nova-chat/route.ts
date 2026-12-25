@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { allowRequest, postPinnedJson, readJsonLimited } from "@/lib/netGuard";
+import { allowClientRequest, postPinnedJson, readJsonLimited } from "@/lib/netGuard";
 import {
   detectNovaLang,
   humanizeNovaReply,
@@ -79,7 +79,7 @@ export async function POST(req: NextRequest) {
 }
 
 async function handleNovaChat(req: NextRequest) {
-  if (!allowRequest("nova-chat", 40)) {
+  if (!allowClientRequest(req, "nova-chat", 40)) {
     return privateJson({ error: "rate_limited" }, 429);
   }
 

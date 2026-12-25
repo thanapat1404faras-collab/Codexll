@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { synthesizeEdge, type NeuralVoice } from "@/lib/edgeTts";
-import { allowRequest, readJsonLimited } from "@/lib/netGuard";
+import { allowClientRequest, readJsonLimited } from "@/lib/netGuard";
 import { privateJson } from "@/lib/requireViewer";
 import { chunkSpeechText, cleanSpeechText } from "@/lib/ttsText";
 
@@ -24,7 +24,7 @@ type Body = {
 };
 
 export async function POST(req: NextRequest) {
-  if (!allowRequest("tts", 90)) {
+  if (!allowClientRequest(req, "tts", 90)) {
     return privateJson({ error: "rate_limited" }, 429);
   }
 

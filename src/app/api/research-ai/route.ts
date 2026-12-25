@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { allowRequest, readJsonLimited } from "@/lib/netGuard";
+import { allowClientRequest, readJsonLimited } from "@/lib/netGuard";
 import type { NovaSearchKeys } from "@/lib/novaSearch";
 import { runResearchDivision } from "@/lib/researchServer";
 import { privateJson } from "@/lib/requireViewer";
@@ -13,7 +13,7 @@ type Body = {
 };
 
 export async function POST(req: NextRequest) {
-  if (!allowRequest("research-ai", 30)) {
+  if (!allowClientRequest(req, "research-ai", 30)) {
     return privateJson({ error: "rate_limited" }, 429);
   }
   let body: Body;
