@@ -12,7 +12,7 @@ export async function POST(req: Request) {
     32_000,
   );
   if ("error" in parsed) return parsed.error;
-  const auth = requirePcLinkToken(req, parsed.body);
+  const auth = requirePcLinkToken(req);
   if ("error" in auth) return auth.error;
   try {
     const result = await reportPcResult({

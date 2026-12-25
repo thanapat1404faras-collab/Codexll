@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+
+process.env.PGLITE_MEMORY = "1";
 import { POST } from "../src/app/api/research-ai/route.ts";
+import { loginOwnerCookie, resetOwnerAndPcLink, sameOriginHeaders } from "./ownerSession.ts";
 import { DIVISIONS, FORGE_UNITS } from "../src/lib/enterprise.ts";
 import { parseNovaCommand, zoneSwitchedReply } from "../src/lib/novaCommands.ts";
 import { executiveResearchAnswer, plainResearchText, queryBreakdown, superviseResearchAnswer } from "../src/lib/researchAnswer.ts";
@@ -51,10 +54,12 @@ test("NOVA can switch to the research division", () => {
 });
 
 test("research-ai returns JSON sources and an executive answer", async () => {
+  await resetOwnerAndPcLink();
+  const owner = await loginOwnerCookie();
   const response = await POST(
     new Request("http://127.0.0.1/api/research-ai", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: sameOriginHeaders({ cookie: owner.cookie }),
       body: JSON.stringify({ query: "Roblox Studio documentation", lang: "th" }),
     }) as never,
   );

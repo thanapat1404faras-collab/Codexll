@@ -9,7 +9,7 @@ function safeRelayOrigin(relayUrl: string) {
 export function buildPcLinkBat(relayUrl: string, deviceToken: string) {
   const relay = safeRelayOrigin(relayUrl);
   const token = deviceToken.replace(/[^a-f0-9]/gi, "");
-  if (token.length < 16) throw new Error("invalid_token");
+  if (!/^[a-f0-9]{64}$/i.test(token)) throw new Error("invalid_token");
   return `@echo off
 setlocal EnableExtensions
 set "NOVA_PS1=%TEMP%\\nova-pc-link.ps1"
@@ -72,11 +72,15 @@ function Convert-NovaJson($Body) {
 
 function Invoke-Relay([string]$Path, [string]$Method, $Body) {
   $uri = "$Relay$Path"
+  $headers = @{
+    Authorization = "Bearer $Token"
+    "x-pc-link-token" = $Token
+  }
   if ($null -eq $Body) {
-    return Invoke-RestMethod -Uri $uri -Method $Method -TimeoutSec 20
+    return Invoke-RestMethod -Uri $uri -Method $Method -Headers $headers -TimeoutSec 20
   }
   $json = Convert-NovaJson $Body
-  return Invoke-RestMethod -Uri $uri -Method $Method -ContentType "application/json; charset=utf-8" -Body $json -TimeoutSec 20
+  return Invoke-RestMethod -Uri $uri -Method $Method -Headers $headers -ContentType "application/json; charset=utf-8" -Body $json -TimeoutSec 20
 }
 
 function Get-ShortcutTarget([string]$Path) {
@@ -469,7 +473,7 @@ while ($true) {
       installedApps = @($installed | ForEach-Object { @{ name = $_.name; path = $_.path } })
       telemetry = $telemetry
     } | Out-Null
-    $poll = Invoke-Relay ("/api/pc-link/poll?token=" + [uri]::EscapeDataString($Token)) "GET" $null
+    $poll = Invoke-Relay "/api/pc-link/poll" "GET" $null
     if ($poll.command) {
       $outcome = Invoke-PcCommand $poll.command $installed
       $after = @(Get-RunningApps)

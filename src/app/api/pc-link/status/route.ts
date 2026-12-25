@@ -1,30 +1,17 @@
-import { pcLinkStatusByToken } from "@/lib/pcLink";
-import { pcLinkError, pcLinkJson, pcLinkRate, readPcLinkToken } from "@/lib/pcLinkHttp";
+import { pcLinkStatusForOwner } from "@/lib/pcLink";
+import { pcLinkError, pcLinkJson, pcLinkRate } from "@/lib/pcLinkHttp";
+import { requireOwner } from "@/lib/ownerAuth";
 
 export const runtime = "nodejs";
 
-const EMPTY = {
-  paired: false,
-  pairCode: "",
-  deviceToken: "",
-  online: false,
-  pcName: "",
-  lastSeen: 0,
-  runningApps: [],
-  installedApps: [],
-  results: [],
-  telemetry: null,
-};
-
 export async function GET(req: Request) {
+  const denied = await requireOwner(req);
+  if (denied) return denied;
   const limited = pcLinkRate("pc-link-status", 600, req);
   if (limited) return limited;
-  const token = readPcLinkToken(req);
-  if (!token) return pcLinkJson(EMPTY);
   try {
-    return pcLinkJson(await pcLinkStatusByToken(token));
+    return pcLinkJson(await pcLinkStatusForOwner());
   } catch (err) {
-    if (err instanceof Error && err.message === "invalid_token") return pcLinkJson(EMPTY);
     return pcLinkError(err);
   }
 }

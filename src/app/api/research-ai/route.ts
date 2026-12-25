@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { allowClientRequest, readJsonLimited } from "@/lib/netGuard";
 import type { NovaSearchKeys } from "@/lib/novaSearch";
 import { runResearchDivision } from "@/lib/researchServer";
+import { requireOwner, sameOriginMutation } from "@/lib/ownerAuth";
 import { privateJson } from "@/lib/requireViewer";
 
 export const runtime = "nodejs";
@@ -13,6 +14,9 @@ type Body = {
 };
 
 export async function POST(req: NextRequest) {
+  if (!sameOriginMutation(req)) return privateJson({ error: "forbidden" }, 403);
+  const denied = await requireOwner(req);
+  if (denied) return denied;
   if (!allowClientRequest(req, "research-ai", 30)) {
     return privateJson({ error: "rate_limited" }, 429);
   }

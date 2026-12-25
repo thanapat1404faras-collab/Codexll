@@ -23,6 +23,7 @@ import {
 } from "@/lib/novaSearch";
 import { bangkokDateReply, bangkokTimeReply, parseNovaCommand } from "@/lib/novaCommands";
 import { runResearchDivision } from "@/lib/researchServer";
+import { requireOwner, sameOriginMutation } from "@/lib/ownerAuth";
 import { privateJson } from "@/lib/requireViewer";
 import type { Lang } from "@/lib/types";
 
@@ -62,6 +63,7 @@ type Body = {
 };
 
 export async function POST(req: NextRequest) {
+  if (!sameOriginMutation(req)) return privateJson({ error: "forbidden" }, 403);
   try {
     return await handleNovaChat(req);
   } catch {
@@ -79,6 +81,8 @@ export async function POST(req: NextRequest) {
 }
 
 async function handleNovaChat(req: NextRequest) {
+  const denied = await requireOwner(req);
+  if (denied) return denied;
   if (!allowClientRequest(req, "nova-chat", 40)) {
     return privateJson({ error: "rate_limited" }, 429);
   }

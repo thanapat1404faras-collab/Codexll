@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { sql, withTransaction, type SqlQuery } from "./db";
 import {
   PC_LINK_ACTIONS,
@@ -15,10 +15,13 @@ export { PC_LINK_ACTIONS, type PcCommand, type PcInstalledApp, type PcLinkAction
 
 export const PC_LINK_ONLINE_MS = 8000;
 
+const OWNER_PC_SUB = "owner";
+
 type PcSession = {
   ownerSub: string;
   pairCode: string;
   deviceToken: string;
+  tokenHash: string;
   pcName: string;
   lastSeen: number;
   runningApps: PcRunningApp[];
@@ -32,6 +35,7 @@ type SessionRow = {
   owner_sub: string;
   pair_code: string;
   device_token: string;
+  token_hash: string | null;
   pc_name: string;
   last_seen: string | number;
   running_apps: unknown;
@@ -40,6 +44,16 @@ type SessionRow = {
   results: unknown;
   telemetry: unknown;
 };
+
+export function hashDeviceToken(token: string) {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+function tokensMatch(token: string, tokenHash: string) {
+  const left = Buffer.from(hashDeviceToken(token), "hex");
+  const right = Buffer.from(tokenHash, "hex");
+  return left.length === 32 && right.length === 32 && timingSafeEqual(left, right);
+}
 
 const PROTECTED = new Set([
   "explorer",
@@ -61,38 +75,63 @@ export async function resetPcLinkStore() {
   await sql("delete from pc_link_sessions");
 }
 
-export async function pairPcLink(input?: { pairCode?: string; token?: string }): Promise<PcSessionView> {
-  const rawCode = String(input?.pairCode || "").trim();
-  if (rawCode) {
-    const wanted = normalizePairCode(rawCode);
-    const session = wanted ? await loadByCode(wanted) : null;
-    if (!session) throw new Error("pair_not_found");
-    return viewOf(session);
-  }
-  const existingToken = String(input?.token || "").trim();
-  if (existingToken) {
-    try {
-      return viewOf(await sessionByToken(existingToken));
-    } catch {
-      /* mint a fresh public session when the saved token is gone */
-    }
+export async function pairPcLink(input?: { issueToken?: boolean }): Promise<PcSessionView> {
+  const existing = await loadOwnerSession();
+  if (existing && !input?.issueToken && existing.tokenHash) {
+    return viewOf(existing);
   }
   await pruneIdleSessions();
-  const deviceToken = randomBytes(24).toString("hex");
+  const deviceToken = randomBytes(32).toString("hex");
+  const tokenHash = hashDeviceToken(deviceToken);
   const session: PcSession = {
-    ownerSub: `pc:${deviceToken}`,
-    pairCode: await mintPairCode(),
+    ownerSub: OWNER_PC_SUB,
+    pairCode: existing?.pairCode || (await mintPairCode()),
     deviceToken,
-    pcName: "",
-    lastSeen: 0,
-    runningApps: [],
-    installedApps: [],
-    queue: [],
-    results: [],
-    telemetry: null,
+    tokenHash,
+    pcName: existing?.pcName || "",
+    lastSeen: existing?.lastSeen || 0,
+    runningApps: existing?.runningApps || [],
+    installedApps: existing?.installedApps || [],
+    queue: existing?.queue || [],
+    results: existing?.results || [],
+    telemetry: existing?.telemetry || null,
   };
-  await insertSession(session);
+  if (existing) await replaceOwnerToken(session);
+  else await insertSession(session);
+  if (input?.issueToken) return { ...viewOf(session), deviceToken };
   return viewOf(session);
+}
+
+export async function pcLinkStatusForOwner(): Promise<PcSessionView> {
+  const session = await loadOwnerSession();
+  if (!session) {
+    return {
+      paired: false,
+      pairCode: "",
+      deviceToken: "",
+      online: false,
+      pcName: "",
+      lastSeen: 0,
+      runningApps: [],
+      installedApps: [],
+      results: [],
+      telemetry: null,
+    };
+  }
+  return viewOf(session);
+}
+
+export async function queueOwnerPcCommand(raw: unknown): Promise<PcCommand> {
+  return withTransaction(async (query) => {
+    const session = await loadOwnerSession(query, true);
+    if (!session) throw new Error("not_paired");
+    if (!isOnline(session)) throw new Error("pc_offline");
+    const command = validatePcCommand(raw);
+    if (session.queue.length >= 20) session.queue.shift();
+    session.queue.push(command);
+    await saveSession(session, query);
+    return command;
+  });
 }
 
 async function pruneIdleSessions() {
@@ -235,31 +274,36 @@ export function safeOpenUrl(value: string) {
 
 async function sessionByToken(token: string, query: SqlQuery = sql, lock = false) {
   const clean = String(token || "").trim().toLowerCase();
-  if (!/^[a-f0-9]{48}$/.test(clean)) throw new Error("invalid_token");
+  if (!/^[a-f0-9]{64}$/.test(clean)) throw new Error("invalid_token");
+  const tokenHash = hashDeviceToken(clean);
   const rows = await query<SessionRow>(
-    `select * from pc_link_sessions where device_token = $1${lock ? " for update" : ""}`,
-    [clean],
+    `select * from pc_link_sessions where token_hash = $1${lock ? " for update" : ""}`,
+    [tokenHash],
   );
   const session = rows[0] ? fromRow(rows[0]) : undefined;
-  if (!session || session.deviceToken !== clean) throw new Error("invalid_token");
+  if (!session || !session.tokenHash || !tokensMatch(clean, session.tokenHash)) throw new Error("invalid_token");
   return session;
 }
 
-async function loadByCode(pairCode: string) {
-  const rows = await sql<SessionRow>("select * from pc_link_sessions where pair_code = $1", [pairCode]);
+async function loadOwnerSession(query: SqlQuery = sql, lock = false) {
+  const rows = await query<SessionRow>(
+    `select * from pc_link_sessions where owner_sub = $1${lock ? " for update" : ""}`,
+    [OWNER_PC_SUB],
+  );
   return rows[0] ? fromRow(rows[0]) : null;
 }
 
 async function insertSession(session: PcSession) {
   await sql(
     `insert into pc_link_sessions (
-      owner_sub, pair_code, device_token, pc_name, last_seen,
+      owner_sub, pair_code, device_token, token_hash, pc_name, last_seen,
       running_apps, installed_apps, queue, results, telemetry
-    ) values ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8::jsonb, $9::jsonb, $10::jsonb)`,
+    ) values ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9::jsonb, $10::jsonb, $11::jsonb)`,
     [
       session.ownerSub,
       session.pairCode,
-      session.deviceToken,
+      session.tokenHash,
+      session.tokenHash,
       session.pcName,
       session.lastSeen,
       JSON.stringify(session.runningApps),
@@ -268,6 +312,18 @@ async function insertSession(session: PcSession) {
       JSON.stringify(session.results),
       session.telemetry ? JSON.stringify(session.telemetry) : null,
     ],
+  );
+}
+
+async function replaceOwnerToken(session: PcSession) {
+  await sql(
+    `update pc_link_sessions set
+      device_token = $2,
+      token_hash = $3,
+      last_seen = 0,
+      queue = '[]'::jsonb
+    where owner_sub = $1`,
+    [session.ownerSub, session.tokenHash, session.tokenHash],
   );
 }
 
@@ -299,7 +355,8 @@ function fromRow(row: SessionRow): PcSession {
   return {
     ownerSub: row.owner_sub,
     pairCode: row.pair_code,
-    deviceToken: row.device_token,
+    deviceToken: "",
+    tokenHash: row.token_hash || "",
     pcName: row.pc_name || "",
     lastSeen: Number(row.last_seen) || 0,
     runningApps: sanitizeRunning(asJson(row.running_apps, [])),
@@ -360,9 +417,9 @@ function sanitizeResults(input: unknown): PcResult[] {
 
 function viewOf(session: PcSession): PcSessionView {
   return {
-    paired: true,
-    pairCode: session.pairCode,
-    deviceToken: session.deviceToken,
+    paired: Boolean(session.tokenHash),
+    pairCode: "",
+    deviceToken: "",
     online: isOnline(session),
     pcName: session.pcName,
     lastSeen: session.lastSeen,
@@ -385,12 +442,6 @@ async function mintPairCode(): Promise<string> {
   const pairCode = `NOVA-${code}`;
   const existing = await sql("select 1 from pc_link_sessions where pair_code = $1", [pairCode]);
   return existing.length ? mintPairCode() : pairCode;
-}
-
-function normalizePairCode(value: string) {
-  const clean = value.trim().toUpperCase().replace(/[\s-]+/g, "");
-  const match = /^NOVA([A-Z0-9]{10})$/.exec(clean);
-  return match ? `NOVA-${match[1]}` : "";
 }
 
 function cleanAppName(value: string) {

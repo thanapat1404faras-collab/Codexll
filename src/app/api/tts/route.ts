@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { synthesizeEdge, type NeuralVoice } from "@/lib/edgeTts";
 import { allowClientRequest, readJsonLimited } from "@/lib/netGuard";
+import { requireOwner, sameOriginMutation } from "@/lib/ownerAuth";
 import { privateJson } from "@/lib/requireViewer";
 import { chunkSpeechText, cleanSpeechText } from "@/lib/ttsText";
 
@@ -24,6 +25,9 @@ type Body = {
 };
 
 export async function POST(req: NextRequest) {
+  if (!sameOriginMutation(req)) return privateJson({ error: "forbidden" }, 403);
+  const denied = await requireOwner(req);
+  if (denied) return denied;
   if (!allowClientRequest(req, "tts", 90)) {
     return privateJson({ error: "rate_limited" }, 429);
   }

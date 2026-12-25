@@ -3,8 +3,10 @@
 import { useEffect, useState } from "react";
 import { t } from "@/lib/catalog";
 import { downloadPcLinkBat } from "@/lib/pcLinkCompanion";
+import { fetchOwnerStatus } from "@/lib/ownerAuthClient";
 import { fetchPcLinkStatus, pairPcLink, runPcLinkCommand, type PcSessionView } from "@/lib/pcLinkClient";
 import type { Lang } from "@/lib/types";
+import OwnerPasscodeCard from "./OwnerPasscodeCard";
 
 const EMPTY: PcSessionView = {
   pairCode: "",
@@ -20,19 +22,21 @@ const EMPTY: PcSessionView = {
 
 export default function PcLinkPanel({ lang, compact = false }: { lang: Lang; compact?: boolean }) {
   const [session, setSession] = useState<PcSessionView>(EMPTY);
-  const [pairInput, setPairInput] = useState("");
+  const [unlocked, setUnlocked] = useState(false);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
-  const [origin, setOrigin] = useState("");
-
-  useEffect(() => {
-    setOrigin(window.location.origin);
-  }, []);
 
   useEffect(() => {
     let alive = true;
     async function refresh() {
       try {
+        const owner = await fetchOwnerStatus();
+        if (!alive) return;
+        setUnlocked(owner.authenticated);
+        if (!owner.authenticated) {
+          setSession(EMPTY);
+          return;
+        }
         const next = await fetchPcLinkStatus();
         if (alive) setSession(next);
       } catch {
@@ -47,23 +51,11 @@ export default function PcLinkPanel({ lang, compact = false }: { lang: Lang; com
     };
   }, [lang]);
 
-  async function syncPairCode() {
-    setBusy(true);
-    try {
-      const next = await pairPcLink(pairInput);
-      setSession(next);
-      setNote(t(lang, "ซิงก์รหัสจับคู่แล้ว", "Pairing code synced."));
-    } catch {
-      setNote(t(lang, "รหัสจับคู่ไม่ถูกต้อง", "That pairing code did not match."));
-    } finally {
-      setBusy(false);
-    }
-  }
-
   async function downloadBat() {
     setBusy(true);
     try {
-      const next = session.deviceToken ? session : await pairPcLink();
+      const next = await pairPcLink({ issueToken: true });
+      if (!next.deviceToken) throw new Error("missing_token");
       setSession(next);
       downloadPcLinkBat(window.location.origin, next.deviceToken);
       setNote(t(lang, "ดาวน์โหลด NOVA-PC-Link.bat แล้ว", "Downloaded NOVA-PC-Link.bat."));
@@ -87,6 +79,10 @@ export default function PcLinkPanel({ lang, compact = false }: { lang: Lang; com
     }
   }
 
+  if (!unlocked) {
+    return <OwnerPasscodeCard lang={lang} onUnlocked={() => setUnlocked(true)} />;
+  }
+
   return (
     <section className={`pc-link-card ${compact ? "compact" : ""}`} aria-label={t(lang, "เชื่อมต่อทั้งคอม", "NOVA PC Link")}>
       <div className="pc-link-head">
@@ -105,10 +101,6 @@ export default function PcLinkPanel({ lang, compact = false }: { lang: Lang; com
         </span>
       </div>
 
-      <p className="pc-link-code">
-        {t(lang, "รหัสจับคู่", "Pairing code")}: <strong>{session.pairCode || "—"}</strong>
-      </p>
-
       <div className="pc-link-actions">
         <button
           type="button"
@@ -121,25 +113,8 @@ export default function PcLinkPanel({ lang, compact = false }: { lang: Lang; com
       </div>
 
       <p className="muted">
-        {t(lang, "เชื่อมมือถือ (เปิดบนโทรศัพท์)", "Open on your phone")}
-        {origin ? ` · ${origin}` : ""}
-        {session.pairCode ? ` · ${session.pairCode}` : ""}
+        {t(lang, "เปิดหน้านี้บนมือถือ แล้วกรอกรหัสผ่านเจ้าของเพื่อควบคุมคอมเครื่องเดียวกัน", "Open this page on your phone and enter the owner passcode to control the same PC.")}
       </p>
-
-      <div className="pc-link-sync">
-        <label>
-          {t(lang, "เชื่อมมือถือ (เปิดบนโทรศัพท์)", "Phone sync")}
-          <input
-            value={pairInput}
-            onChange={(e) => setPairInput(e.target.value.toUpperCase())}
-            placeholder="NOVA-XXXXXXXXXX"
-            maxLength={16}
-          />
-        </label>
-        <button type="button" className="pill" disabled={busy || pairInput.replace(/[\s-]+/g, "").length < 14} onClick={() => void syncPairCode()}>
-          {t(lang, "ใช้รหัสนี้", "Use this code")}
-        </button>
-      </div>
 
       {!compact ? (
         <div className="pc-link-running">

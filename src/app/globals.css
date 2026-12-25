@@ -531,6 +531,34 @@ img, canvas, svg { max-width: 100%; }
   background: radial-gradient(circle at 30% 30%, #ffb15a, #ff7a8a 55%, #090608 100%);
 }
 
+.owner-passcode-card {
+  display: grid;
+  gap: 10px;
+  margin: 0 0 16px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+}
+
+.owner-passcode-card h3 { margin: 0; font-size: 18px; }
+.owner-passcode-card p { margin: 0; color: var(--muted); }
+
+.owner-passcode-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+
+.owner-passcode-form input {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg);
+  color: var(--text);
+}
+
 .pc-link-card {
   display: grid;
   gap: 12px;
@@ -2316,6 +2344,7 @@ img, canvas, svg { max-width: 100%; }
 
   .org-card { min-height: 0; }
   .research-studio { min-height: 0; padding: 14px; }
+  .owner-passcode-form { grid-template-columns: 1fr; }
   .summary-toolbar,
   .summary-actions,
   .summary-head { flex-direction: column; align-items: stretch; }

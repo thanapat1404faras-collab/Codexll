@@ -1,24 +1,26 @@
 import { pairPcLink } from "@/lib/pcLink";
-import { pcLinkBody, pcLinkError, pcLinkJson, pcLinkRate, pcLinkTokenCookie, readPcLinkToken } from "@/lib/pcLinkHttp";
+import { pcLinkBody, pcLinkError, pcLinkJson, pcLinkRate } from "@/lib/pcLinkHttp";
+import { requireOwner, sameOriginMutation } from "@/lib/ownerAuth";
+import { privateJson } from "@/lib/requireViewer";
 
 export const runtime = "nodejs";
 
 export async function POST(req: Request) {
+  if (!sameOriginMutation(req)) return privateJson({ error: "forbidden" }, 403);
+  const denied = await requireOwner(req);
+  if (denied) return denied;
   const limited = pcLinkRate("pc-link-pair", 8, req);
   if (limited) return limited;
-  const parsed = await pcLinkBody<{ pairCode?: string; token?: string }>(req, 4000);
+  const parsed = await pcLinkBody<{ issueToken?: boolean; pairCode?: string }>(req, 4000);
   if ("error" in parsed) return parsed.error;
-  const pairingByCode = Boolean(String(parsed.body.pairCode || "").trim());
-  if (pairingByCode) {
-    const codeLimited = pcLinkRate("pc-link-pair-code", 5, req);
-    if (codeLimited) return codeLimited;
+  if (String(parsed.body.pairCode || "").trim()) {
+    return pcLinkJson({ error: "pair_code_disabled" }, 400);
   }
   try {
-    const session = await pairPcLink({
-      pairCode: parsed.body.pairCode,
-      token: readPcLinkToken(req, parsed.body),
-    });
-    return pcLinkJson(session, 200, pcLinkTokenCookie(session.deviceToken, req));
+    const issueToken = Boolean(parsed.body.issueToken);
+    const session = await pairPcLink({ issueToken });
+    if (!issueToken) return pcLinkJson({ ...session, deviceToken: "" });
+    return pcLinkJson(session);
   } catch (err) {
     return pcLinkError(err);
   }

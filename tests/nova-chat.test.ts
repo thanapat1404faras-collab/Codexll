@@ -1,6 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+
+process.env.PGLITE_MEMORY = "1";
 import { POST } from "../src/app/api/nova-chat/route.ts";
+import { loginOwnerCookie, resetOwnerAndPcLink, sameOriginHeaders } from "./ownerSession.ts";
+
+let ownerCookie = "";
+async function novaHeaders() {
+  if (!ownerCookie) {
+    await resetOwnerAndPcLink();
+    ownerCookie = (await loginOwnerCookie()).cookie;
+  }
+  return sameOriginHeaders({ cookie: ownerCookie });
+}
 import { novaFallbackReply, novaSystemPrompt, stripMapIdea } from "../src/lib/novaPersona.ts";
 import {
   appOpenedReply,
@@ -110,7 +122,7 @@ test("nova-chat returns JSON fallback without an API key", async () => {
   const response = await POST(
     new Request("http://127.0.0.1/api/nova-chat", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: await novaHeaders(),
       body: JSON.stringify({
         botName: "NOVA",
         lang: "th",
@@ -135,7 +147,7 @@ test("nova-chat keeps casual Thai chat short and human", async () => {
   const response = await POST(
     new Request("http://127.0.0.1/api/nova-chat", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: await novaHeaders(),
       body: JSON.stringify({
         botName: "NOVA",
         lang: "th",
@@ -193,7 +205,7 @@ test("nova-chat answers live Bangkok time without searching", async () => {
   const response = await POST(
     new Request("http://127.0.0.1/api/nova-chat", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: await novaHeaders(),
       body: JSON.stringify({
         botName: "NOVA",
         lang: "th",

@@ -11,6 +11,7 @@ import LocalAppsZone from "./LocalAppsZone";
 import PcLinkPanel from "./PcLinkPanel";
 import PcTelemetryHud from "./PcTelemetryHud";
 import ResearchDivision from "./ResearchDivision";
+import OwnerPasscodeCard from "./OwnerPasscodeCard";
 import SummarySheet from "./SummarySheet";
 import ZeroErrorLog from "./ZeroErrorLog";
 import {
@@ -1482,6 +1483,7 @@ export default function StudioApp() {
       </main>
 
       <section className={`nova-studio${zone === "nova" ? "" : " is-hidden"}`} aria-label={t(lang, "แผนก AI พูดคุย", "NOVA Companion Division")}>
+        <OwnerPasscodeCard lang={lang} />
         <BotAssistant
           ref={botRef}
           lang={lang}
@@ -1515,6 +1517,7 @@ export default function StudioApp() {
       </section>
 
       <section className={`research-studio${zone === "research" ? "" : " is-hidden"}`} aria-label={t(lang, "แผนก AI ค้นหาข้อมูล", "Deep Search Division")}>
+        <OwnerPasscodeCard lang={lang} />
         <ResearchDivision
           lang={lang}
           settings={settings}

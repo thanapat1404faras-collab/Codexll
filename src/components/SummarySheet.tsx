@@ -2,7 +2,9 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { t } from "@/lib/catalog";
+import { fetchOwnerStatus } from "@/lib/ownerAuthClient";
 import { fetchPcLinkStatus } from "@/lib/pcLinkClient";
+import OwnerPasscodeCard from "./OwnerPasscodeCard";
 import type { PcSessionView } from "@/lib/pcLinkShared";
 import {
   bangkokStamp,
@@ -54,6 +56,7 @@ export default function SummarySheet({
   const [sortKey, setSortKey] = useState("");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const [session, setSession] = useState<PcSessionView | null>(null);
+  const [ownerReady, setOwnerReady] = useState(false);
   const [updatedAt, setUpdatedAt] = useState(0);
   const [copied, setCopied] = useState(false);
 
@@ -61,6 +64,13 @@ export default function SummarySheet({
     let alive = true;
     async function refresh() {
       try {
+        const owner = await fetchOwnerStatus();
+        if (!alive) return;
+        setOwnerReady(owner.authenticated);
+        if (!owner.authenticated) {
+          setSession(null);
+          return;
+        }
         const next = await fetchPcLinkStatus();
         if (!alive) return;
         setSession(next);
@@ -221,6 +231,10 @@ export default function SummarySheet({
           </button>
         ))}
       </div>
+
+      {sheet === "pc" && !ownerReady ? (
+        <OwnerPasscodeCard lang={lang} onUnlocked={() => setOwnerReady(true)} />
+      ) : null}
 
       <div className="sheet-scroll">
         <table className="sheet-grid">

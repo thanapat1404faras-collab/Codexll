@@ -3,44 +3,37 @@ import type { PcCommand, PcResult, PcSessionView } from "./pcLinkShared";
 
 export type { PcCommand, PcResult, PcSessionView };
 
-const TOKEN_KEY = "roblox-ai-studio-flow:pc-link-token";
+const EMPTY: PcSessionView = {
+  paired: false,
+  pairCode: "",
+  deviceToken: "",
+  online: false,
+  pcName: "",
+  lastSeen: 0,
+  runningApps: [],
+  installedApps: [],
+  results: [],
+  telemetry: null,
+};
+
 let pairInflight: Promise<PcSessionView> | null = null;
 let statusInflight: Promise<PcSessionView> | null = null;
 
-export function loadPcLinkToken() {
-  if (typeof window === "undefined") return "";
-  return localStorage.getItem(TOKEN_KEY) || "";
-}
-
-export function savePcLinkToken(token: string) {
-  if (!token) localStorage.removeItem(TOKEN_KEY);
-  else localStorage.setItem(TOKEN_KEY, token);
-}
-
-function pcLinkHeaders(json = false) {
-  const headers: Record<string, string> = {};
-  if (json) headers["Content-Type"] = "application/json";
-  const token = loadPcLinkToken();
-  if (token) headers["x-pc-link-token"] = token;
-  return headers;
-}
-
-export async function pairPcLink(pairCode?: string) {
-  if (!pairCode && pairInflight) return pairInflight;
+export async function pairPcLink(opts?: { issueToken?: boolean }) {
+  if (!opts?.issueToken && pairInflight) return pairInflight;
   const run = (async () => {
-    const token = loadPcLinkToken();
     const res = await fetch("/api/pc-link/pair", {
       method: "POST",
       credentials: "include",
-      headers: pcLinkHeaders(true),
-      body: JSON.stringify(pairCode ? { pairCode, token } : token ? { token } : {}),
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ issueToken: Boolean(opts?.issueToken) }),
     });
     const data = await readJson<PcSessionView & { error?: string }>(res);
-    if (!res.ok || !data.deviceToken) throw new Error(data.error || "pair_failed");
-    savePcLinkToken(data.deviceToken);
+    if (res.status === 401) return EMPTY;
+    if (!res.ok) throw new Error(data.error || "pair_failed");
     return data;
   })();
-  if (!pairCode) {
+  if (!opts?.issueToken) {
     pairInflight = run.finally(() => {
       pairInflight = null;
     });
@@ -52,13 +45,11 @@ export async function pairPcLink(pairCode?: string) {
 export async function fetchPcLinkStatus() {
   if (statusInflight) return statusInflight;
   statusInflight = (async () => {
-    const token = loadPcLinkToken();
-    const url = token ? `/api/pc-link/status?token=${encodeURIComponent(token)}` : "/api/pc-link/status";
-    const res = await fetch(url, { cache: "no-store", credentials: "include", headers: pcLinkHeaders() });
+    const res = await fetch("/api/pc-link/status", { cache: "no-store", credentials: "include" });
+    if (res.status === 401) return EMPTY;
     const data = await readJson<PcSessionView & { error?: string; paired?: boolean }>(res);
     if (!res.ok) throw new Error(data.error || "status_failed");
-    if (!data.deviceToken || data.paired === false) return pairPcLink();
-    savePcLinkToken(data.deviceToken);
+    if (data.paired === false) return pairPcLink();
     return data;
   })().finally(() => {
     statusInflight = null;
@@ -67,12 +58,11 @@ export async function fetchPcLinkStatus() {
 }
 
 export async function sendPcLinkCommand(command: Record<string, unknown>) {
-  const token = loadPcLinkToken() || (await pairPcLink()).deviceToken;
   const res = await fetch("/api/pc-link/command", {
     method: "POST",
     credentials: "include",
-    headers: pcLinkHeaders(true),
-    body: JSON.stringify({ ...command, token }),
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(command),
   });
   const data = await readJson<{ ok?: boolean; command?: PcCommand; error?: string }>(res);
   if (!res.ok || !data.command) throw new Error(data.error || "command_failed");
