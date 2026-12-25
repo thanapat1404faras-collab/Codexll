@@ -39,6 +39,9 @@ yarn-error.log*
 # local bridge token written at runtime
 public/studio-bridge/studio-flow-token.txt
 
+# local PGlite data
+/.pglite/
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts

@@ -10,10 +10,10 @@ export async function GET(req: Request) {
   const token = new URL(req.url).searchParams.get("token") || "";
   try {
     const started = Date.now();
-    let command = pollPcCommand(token);
+    let command = await pollPcCommand(token);
     while (!command && Date.now() - started < 1200) {
       await new Promise((resolve) => setTimeout(resolve, 200));
-      command = pollPcCommand(token);
+      command = await pollPcCommand(token);
     }
     return privateJson({ command });
   } catch (err) {

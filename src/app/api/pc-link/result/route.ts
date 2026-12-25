@@ -13,7 +13,7 @@ export async function POST(req: Request) {
   );
   if ("error" in parsed) return parsed.error;
   try {
-    const result = reportPcResult({
+    const result = await reportPcResult({
       token: String(parsed.body.token || ""),
       commandId: parsed.body.commandId,
       ok: parsed.body.ok,

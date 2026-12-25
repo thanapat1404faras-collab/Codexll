@@ -22,13 +22,13 @@ export async function GET(req: Request) {
   const token = new URL(req.url).searchParams.get("token") || "";
   if (token) {
     try {
-      return privateJson(pcLinkStatusByToken(token));
+      return privateJson(await pcLinkStatusByToken(token));
     } catch (err) {
       return pcLinkError(err);
     }
   }
   const viewer = await pcLinkViewer(req);
   if ("error" in viewer) return viewer.error;
-  const session = pcLinkStatus(viewer.sub);
+  const session = await pcLinkStatus(viewer.sub);
   return privateJson(session || EMPTY);
 }

@@ -10,7 +10,7 @@ export async function POST(req: Request) {
   const parsed = await pcLinkBody<{ token?: string; pcName?: string; runningApps?: unknown; installedApps?: unknown; telemetry?: unknown }>(req, 64_000);
   if ("error" in parsed) return parsed.error;
   try {
-    const session = heartbeatPcLink({
+    const session = await heartbeatPcLink({
       token: String(parsed.body.token || ""),
       pcName: parsed.body.pcName,
       runningApps: parsed.body.runningApps,

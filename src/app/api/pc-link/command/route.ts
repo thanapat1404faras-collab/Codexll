@@ -12,7 +12,7 @@ export async function POST(req: Request) {
   const parsed = await pcLinkBody<Record<string, unknown>>(req, 8000);
   if ("error" in parsed) return parsed.error;
   try {
-    const command = queuePcCommand(viewer.sub, parsed.body);
+    const command = await queuePcCommand(viewer.sub, parsed.body);
     return privateJson({ ok: true, command });
   } catch (err) {
     return pcLinkError(err);

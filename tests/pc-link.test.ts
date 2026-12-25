@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import test from "node:test";
 
-process.env.NOVA_PC_LINK_STORE = join(tmpdir(), `nova-pc-link-test-${process.pid}.json`);
+process.env.PGLITE_MEMORY = "1";
 import { POST as pair } from "../src/app/api/pc-link/pair/route.ts";
 import { POST as heartbeat } from "../src/app/api/pc-link/heartbeat/route.ts";
 import { GET as status } from "../src/app/api/pc-link/status/route.ts";
@@ -15,9 +13,9 @@ import { buildPcLinkBat } from "../src/lib/pcLinkCompanion.ts";
 import { readFileSync } from "node:fs";
 
 test("PC Link browser helpers stay free of Node server modules", () => {
-  for (const file of ["../src/lib/pcLinkClient.ts", "../src/lib/pcLinkCompanion.ts", "../src/lib/pcLinkShared.ts", "../src/components/PcLinkPanel.tsx"]) {
+  for (const file of ["../src/lib/pcLinkClient.ts", "../src/lib/pcLinkCompanion.ts", "../src/lib/pcLinkShared.ts", "../src/components/PcLinkPanel.tsx", "../src/components/PcTelemetryHud.tsx"]) {
     const source = readFileSync(new URL(file, import.meta.url), "utf8");
-    assert.doesNotMatch(source, /from ["']node:|from ["']@\/lib\/pcLink["']|from ["']\.\.\/lib\/pcLink["']/);
+    assert.doesNotMatch(source, /from ["']node:|from ["']@\/lib\/pcLink["']|from ["']\.\.\/lib\/pcLink["']|from ["']@\/lib\/db["']|from ["']\.\.\/lib\/db["']/);
   }
 });
 
@@ -46,6 +44,20 @@ test("PC Link telemetry keeps only real bounded numbers", () => {
   assert.equal(clean?.batteryCharging, true);
   assert.equal(sanitizeTelemetry(null), null);
   assert.equal(sanitizeTelemetry({ cpuPct: "nope" })?.cpuPct, null);
+  const missing = sanitizeTelemetry({
+    cpuPct: null,
+    gpuPct: null,
+    gpuVramUsedMb: null,
+    gpuVramTotalMb: null,
+    ramPct: null,
+    batteryPct: null,
+  });
+  assert.equal(missing?.cpuPct, null);
+  assert.equal(missing?.gpuPct, null);
+  assert.equal(missing?.gpuVramUsedMb, null);
+  assert.equal(missing?.gpuVramTotalMb, null);
+  assert.equal(missing?.ramPct, null);
+  assert.equal(missing?.batteryPct, null);
 });
 
 test("PC Link rejects shell payloads and protected process closes", () => {
@@ -77,7 +89,7 @@ test("PC Link companion script stays on the safe command whitelist", () => {
 });
 
 test("PC Link relay pairs, queues a safe command, and reports the result", async () => {
-  resetPcLinkStore();
+  await resetPcLinkStore();
   const paired = await pair(
     new Request("http://127.0.0.1/api/pc-link/pair", {
       method: "POST",

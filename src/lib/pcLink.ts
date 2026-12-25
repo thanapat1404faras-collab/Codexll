@@ -1,7 +1,5 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
 import { randomBytes } from "node:crypto";
+import { sql, withTransaction, type SqlQuery } from "./db";
 import {
   PC_LINK_ACTIONS,
   type PcCommand,
@@ -30,6 +28,19 @@ type PcSession = {
   telemetry: PcTelemetry | null;
 };
 
+type SessionRow = {
+  owner_sub: string;
+  pair_code: string;
+  device_token: string;
+  pc_name: string;
+  last_seen: string | number;
+  running_apps: unknown;
+  installed_apps: unknown;
+  queue: unknown;
+  results: unknown;
+  telemetry: unknown;
+};
+
 const PROTECTED = new Set([
   "explorer",
   "csrss",
@@ -46,50 +57,24 @@ const PROTECTED = new Set([
   "memory compression",
 ]);
 
-type PcLinkStore = {
-  sessions: Map<string, PcSession>;
-  byToken: Map<string, string>;
-  byCode: Map<string, string>;
-  loaded: boolean;
-};
-
-function store(): PcLinkStore {
-  const root = globalThis as typeof globalThis & { __novaPcLinkStore?: PcLinkStore };
-  if (!root.__novaPcLinkStore) {
-    root.__novaPcLinkStore = {
-      sessions: new Map(),
-      byToken: new Map(),
-      byCode: new Map(),
-      loaded: false,
-    };
-  }
-  return root.__novaPcLinkStore;
+export async function resetPcLinkStore() {
+  await sql("delete from pc_link_sessions");
 }
 
-export function resetPcLinkStore() {
-  const current = store();
-  current.sessions.clear();
-  current.byToken.clear();
-  current.byCode.clear();
-  current.loaded = true;
-}
-
-export function pairPcLink(ownerSub: string, pairCode?: string): PcSessionView {
-  loadStore();
+export async function pairPcLink(ownerSub: string, pairCode?: string): Promise<PcSessionView> {
   const wanted = normalizePairCode(pairCode || "");
   if (wanted) {
-    const owner = store().byCode.get(wanted);
-    const session = owner ? store().sessions.get(owner) : undefined;
+    const session = await loadByCode(wanted);
     if (!session || session.ownerSub !== ownerSub) {
       throw new Error("pair_not_found");
     }
     return viewOf(session);
   }
-  const existing = store().sessions.get(ownerSub);
+  const existing = await loadByOwner(ownerSub);
   if (existing) return viewOf(existing);
   const session: PcSession = {
     ownerSub,
-    pairCode: mintPairCode(),
+    pairCode: await mintPairCode(),
     deviceToken: randomBytes(24).toString("hex"),
     pcName: "",
     lastSeen: 0,
@@ -99,74 +84,91 @@ export function pairPcLink(ownerSub: string, pairCode?: string): PcSessionView {
     results: [],
     telemetry: null,
   };
-  remember(session);
-  saveStore();
+  try {
+    await insertSession(session);
+  } catch {
+    const raced = await loadByOwner(ownerSub);
+    if (raced) return viewOf(raced);
+    throw new Error("pc_link_error");
+  }
   return viewOf(session);
 }
 
-export function pcLinkStatus(ownerSub: string): PcSessionView | null {
-  loadStore();
-  const session = store().sessions.get(ownerSub);
+export async function pcLinkStatus(ownerSub: string): Promise<PcSessionView | null> {
+  const session = await loadByOwner(ownerSub);
   return session ? viewOf(session) : null;
 }
 
-export function pcLinkStatusByToken(token: string): PcSessionView {
-  return viewOf(sessionByToken(token));
+export async function pcLinkStatusByToken(token: string): Promise<PcSessionView> {
+  return viewOf(await sessionByToken(token));
 }
 
-export function heartbeatPcLink(input: {
+export async function heartbeatPcLink(input: {
   token: string;
   pcName?: string;
   runningApps?: unknown;
   installedApps?: unknown;
   telemetry?: unknown;
 }) {
-  const session = sessionByToken(input.token);
-  session.pcName = cleanLabel(input.pcName || session.pcName || "Windows PC", 48) || "Windows PC";
-  session.lastSeen = Date.now();
-  session.runningApps = sanitizeRunning(input.runningApps);
-  session.installedApps = sanitizeInstalled(input.installedApps);
-  if (input.telemetry !== undefined) session.telemetry = sanitizeTelemetry(input.telemetry);
-  saveStore();
-  return viewOf(session);
+  return withTransaction(async (query) => {
+    const session = await sessionByToken(input.token, query, true);
+    session.pcName = cleanLabel(input.pcName || session.pcName || "Windows PC", 48) || "Windows PC";
+    session.lastSeen = Date.now();
+    session.runningApps = sanitizeRunning(input.runningApps);
+    session.installedApps = sanitizeInstalled(input.installedApps);
+    if (input.telemetry !== undefined) session.telemetry = sanitizeTelemetry(input.telemetry);
+    await saveSession(session, query);
+    return viewOf(session);
+  });
 }
 
-export function queuePcCommand(ownerSub: string, raw: unknown): PcCommand {
-  loadStore();
-  const session = store().sessions.get(ownerSub);
-  if (!session) throw new Error("not_paired");
-  if (!isOnline(session)) throw new Error("pc_offline");
-  const command = validatePcCommand(raw);
-  if (session.queue.length >= 20) session.queue.shift();
-  session.queue.push(command);
-  saveStore();
-  return command;
+export async function queuePcCommand(ownerSub: string, raw: unknown): Promise<PcCommand> {
+  return withTransaction(async (query) => {
+    const session = await loadByOwner(ownerSub, query, true);
+    if (!session) throw new Error("not_paired");
+    if (!isOnline(session)) throw new Error("pc_offline");
+    const command = validatePcCommand(raw);
+    if (session.queue.length >= 20) session.queue.shift();
+    session.queue.push(command);
+    await saveSession(session, query);
+    return command;
+  });
 }
 
-export function pollPcCommand(token: string): PcCommand | null {
-  const session = sessionByToken(token);
-  session.lastSeen = Date.now();
-  const command = session.queue.shift() || null;
-  if (command) saveStore();
-  return command;
+export async function pollPcCommand(token: string): Promise<PcCommand | null> {
+  return withTransaction(async (query) => {
+    const session = await sessionByToken(token, query, true);
+    session.lastSeen = Date.now();
+    const command = session.queue.shift() || null;
+    await saveSession(session, query);
+    return command;
+  });
 }
 
-export function reportPcResult(input: { token: string; commandId?: string; ok?: boolean; message?: string; runningApps?: unknown }) {
-  const session = sessionByToken(input.token);
-  const commandId = cleanLabel(input.commandId || "", 64);
-  if (!commandId) throw new Error("missing_command");
-  session.lastSeen = Date.now();
-  if (input.runningApps) session.runningApps = sanitizeRunning(input.runningApps);
-  const result: PcResult = {
-    commandId,
-    ok: Boolean(input.ok),
-    message: cleanLabel(input.message || (input.ok ? "ok" : "failed"), 180),
-    runningApps: session.runningApps,
-    at: Date.now(),
-  };
-  session.results = [result, ...session.results.filter((item) => item.commandId !== commandId)].slice(0, 20);
-  saveStore();
-  return result;
+export async function reportPcResult(input: {
+  token: string;
+  commandId?: string;
+  ok?: boolean;
+  message?: string;
+  runningApps?: unknown;
+}) {
+  return withTransaction(async (query) => {
+    const session = await sessionByToken(input.token, query, true);
+    const commandId = cleanLabel(input.commandId || "", 64);
+    if (!commandId) throw new Error("missing_command");
+    session.lastSeen = Date.now();
+    if (input.runningApps) session.runningApps = sanitizeRunning(input.runningApps);
+    const result: PcResult = {
+      commandId,
+      ok: Boolean(input.ok),
+      message: cleanLabel(input.message || (input.ok ? "ok" : "failed"), 180),
+      runningApps: session.runningApps,
+      at: Date.now(),
+    };
+    session.results = [result, ...session.results.filter((item) => item.commandId !== commandId)].slice(0, 20);
+    await saveSession(session, query);
+    return result;
+  });
 }
 
 export function validatePcCommand(raw: unknown): PcCommand {
@@ -222,13 +224,136 @@ export function safeOpenUrl(value: string) {
   }
 }
 
-function sessionByToken(token: string) {
-  loadStore();
+async function sessionByToken(token: string, query: SqlQuery = sql, lock = false) {
   const clean = String(token || "").trim();
-  const owner = store().byToken.get(clean);
-  const session = owner ? store().sessions.get(owner) : undefined;
+  const rows = await query<SessionRow>(
+    `select * from pc_link_sessions where device_token = $1${lock ? " for update" : ""}`,
+    [clean],
+  );
+  const session = rows[0] ? fromRow(rows[0]) : undefined;
   if (!session || session.deviceToken !== clean) throw new Error("invalid_token");
   return session;
+}
+
+async function loadByOwner(ownerSub: string, query: SqlQuery = sql, lock = false) {
+  const rows = await query<SessionRow>(
+    `select * from pc_link_sessions where owner_sub = $1${lock ? " for update" : ""}`,
+    [ownerSub],
+  );
+  return rows[0] ? fromRow(rows[0]) : null;
+}
+
+async function loadByCode(pairCode: string) {
+  const rows = await sql<SessionRow>("select * from pc_link_sessions where pair_code = $1", [pairCode]);
+  return rows[0] ? fromRow(rows[0]) : null;
+}
+
+async function insertSession(session: PcSession) {
+  await sql(
+    `insert into pc_link_sessions (
+      owner_sub, pair_code, device_token, pc_name, last_seen,
+      running_apps, installed_apps, queue, results, telemetry
+    ) values ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8::jsonb, $9::jsonb, $10::jsonb)`,
+    [
+      session.ownerSub,
+      session.pairCode,
+      session.deviceToken,
+      session.pcName,
+      session.lastSeen,
+      JSON.stringify(session.runningApps),
+      JSON.stringify(session.installedApps),
+      JSON.stringify(session.queue),
+      JSON.stringify(session.results),
+      session.telemetry ? JSON.stringify(session.telemetry) : null,
+    ],
+  );
+}
+
+async function saveSession(session: PcSession, query: SqlQuery) {
+  await query(
+    `update pc_link_sessions set
+      pc_name = $2,
+      last_seen = $3,
+      running_apps = $4::jsonb,
+      installed_apps = $5::jsonb,
+      queue = $6::jsonb,
+      results = $7::jsonb,
+      telemetry = $8::jsonb
+    where owner_sub = $1`,
+    [
+      session.ownerSub,
+      session.pcName,
+      session.lastSeen,
+      JSON.stringify(session.runningApps),
+      JSON.stringify(session.installedApps),
+      JSON.stringify(session.queue),
+      JSON.stringify(session.results),
+      session.telemetry ? JSON.stringify(session.telemetry) : null,
+    ],
+  );
+}
+
+function fromRow(row: SessionRow): PcSession {
+  return {
+    ownerSub: row.owner_sub,
+    pairCode: row.pair_code,
+    deviceToken: row.device_token,
+    pcName: row.pc_name || "",
+    lastSeen: Number(row.last_seen) || 0,
+    runningApps: sanitizeRunning(asJson(row.running_apps, [])),
+    installedApps: sanitizeInstalled(asJson(row.installed_apps, [])),
+    queue: sanitizeQueue(asJson(row.queue, [])),
+    results: sanitizeResults(asJson(row.results, [])),
+    telemetry: sanitizeTelemetry(asJson(row.telemetry, null)),
+  };
+}
+
+function asJson<T>(value: unknown, fallback: T): T {
+  if (value == null) return fallback;
+  if (typeof value === "string") {
+    try {
+      return JSON.parse(value) as T;
+    } catch {
+      return fallback;
+    }
+  }
+  return value as T;
+}
+
+function sanitizeQueue(input: unknown): PcCommand[] {
+  if (!Array.isArray(input)) return [];
+  const commands: PcCommand[] = [];
+  for (const item of input.slice(0, 20)) {
+    try {
+      const command = validatePcCommand(item);
+      const row = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
+      if (typeof row.id === "string" && row.id) command.id = row.id.slice(0, 64);
+      if (typeof row.createdAt === "number") command.createdAt = row.createdAt;
+      commands.push(command);
+    } catch {
+      /* drop invalid queued commands */
+    }
+  }
+  return commands;
+}
+
+function sanitizeResults(input: unknown): PcResult[] {
+  if (!Array.isArray(input)) return [];
+  const results: PcResult[] = [];
+  for (const item of input.slice(0, 20)) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as Record<string, unknown>;
+    const commandId = cleanLabel(String(row.commandId || ""), 64);
+    if (!commandId) continue;
+    results.push({
+      commandId,
+      ok: Boolean(row.ok),
+      message: cleanLabel(String(row.message || ""), 180),
+      runningApps: sanitizeRunning(row.runningApps),
+      at: Number(row.at) || 0,
+    });
+  }
+  return results;
 }
 
 function viewOf(session: PcSession): PcSessionView {
@@ -249,20 +374,14 @@ function isOnline(session: PcSession) {
   return session.lastSeen > 0 && Date.now() - session.lastSeen <= PC_LINK_ONLINE_MS;
 }
 
-function remember(session: PcSession) {
-  const current = store();
-  current.sessions.set(session.ownerSub, session);
-  current.byToken.set(session.deviceToken, session.ownerSub);
-  current.byCode.set(session.pairCode, session.ownerSub);
-}
-
-function mintPairCode(): string {
+async function mintPairCode(): Promise<string> {
   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   let code = "";
   const bytes = randomBytes(4);
   for (const byte of bytes) code += alphabet[byte % alphabet.length];
   const pairCode = `NOVA-${code}`;
-  return store().byCode.has(pairCode) ? mintPairCode() : pairCode;
+  const existing = await sql("select 1 from pc_link_sessions where pair_code = $1", [pairCode]);
+  return existing.length ? mintPairCode() : pairCode;
 }
 
 function normalizePairCode(value: string) {
@@ -305,6 +424,7 @@ function sanitizeRunning(input: unknown): PcRunningApp[] {
 }
 
 function finiteNumber(value: unknown, min: number, max: number): number | null {
+  if (value == null || value === "") return null;
   const num = typeof value === "number" ? value : Number(value);
   if (!Number.isFinite(num)) return null;
   return Math.min(max, Math.max(min, num));
@@ -350,46 +470,4 @@ function sanitizeInstalled(input: unknown): PcInstalledApp[] {
     apps.push({ name, path });
   }
   return apps;
-}
-
-function storePath() {
-  return process.env.NOVA_PC_LINK_STORE || join(tmpdir(), "nova-pc-link.json");
-}
-
-function loadStore() {
-  const current = store();
-  if (current.loaded) return;
-  current.loaded = true;
-  try {
-    const raw = readFileSync(storePath(), "utf8");
-    const parsed = JSON.parse(raw) as PcSession[];
-    if (!Array.isArray(parsed)) return;
-    for (const session of parsed) {
-      if (!session?.ownerSub || !session.deviceToken || !session.pairCode) continue;
-      remember({
-        ownerSub: session.ownerSub,
-        pairCode: session.pairCode,
-        deviceToken: session.deviceToken,
-        pcName: session.pcName || "",
-        lastSeen: Number(session.lastSeen) || 0,
-        runningApps: sanitizeRunning(session.runningApps),
-        installedApps: sanitizeInstalled(session.installedApps),
-        queue: [],
-        results: Array.isArray(session.results) ? session.results.slice(0, 20) : [],
-        telemetry: sanitizeTelemetry(session.telemetry),
-      });
-    }
-  } catch {
-    /* memory store is enough when the file is missing */
-  }
-}
-
-function saveStore() {
-  try {
-    const path = storePath();
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, JSON.stringify([...store().sessions.values()]));
-  } catch {
-    /* published hosts may not keep local files */
-  }
 }

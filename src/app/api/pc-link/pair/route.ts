@@ -12,7 +12,7 @@ export async function POST(req: Request) {
   const parsed = await pcLinkBody<{ pairCode?: string }>(req, 4000);
   if ("error" in parsed) return parsed.error;
   try {
-    const session = pairPcLink(viewer.sub, parsed.body.pairCode);
+    const session = await pairPcLink(viewer.sub, parsed.body.pairCode);
     return privateJson(session);
   } catch (err) {
     return pcLinkError(err);
