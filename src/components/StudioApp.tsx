@@ -269,6 +269,8 @@ export default function StudioApp() {
             buildName = deriveMapName({ title: pulled.title, blueprint: pulled.blueprint, prompt: rawBrief });
             setMapName(buildName);
           }
+        } else if (!buildName && !rawBrief) {
+          return;
         }
       } catch (err) {
         if (isQuotaError(err) && settings.pauseOnQuota) {
@@ -281,7 +283,7 @@ export default function StudioApp() {
           });
           return;
         }
-        setRefNote(err instanceof Error ? err.message : "reference_failed");
+        setRefNote(referenceFailNote(err, lang));
       }
     }
     if (!buildName && activeReference) {
@@ -805,6 +807,13 @@ export default function StudioApp() {
       setRefNote(pulled.note);
       if (!mapName.trim()) setMapName(deriveMapName({ title: pulled.title, blueprint: pulled.blueprint, prompt }));
       return pulled;
+    } catch (err) {
+      if (isQuotaError(err)) {
+        setRefNote(quotaPauseText(keyForProvider(settings, "openai") ? "codex" : "grok", lang));
+        throw err;
+      }
+      setRefNote(referenceFailNote(err, lang));
+      return null;
     } finally {
       setRefBusy(false);
     }
@@ -846,7 +855,7 @@ export default function StudioApp() {
       if (isQuotaError(err)) {
         setRefNote(quotaPauseText(keyForProvider(settings, "openai") ? "codex" : "grok", lang));
       } else {
-        setRefNote(err instanceof Error ? err.message : "reference_failed");
+        setRefNote(referenceFailNote(err, lang));
       }
     } finally {
       setRefBusy(false);
@@ -919,6 +928,7 @@ export default function StudioApp() {
 
       <main className="workspace-grid">
         <section className="zone zone-nova">
+          <div className="nova-scroll">
           {uploadedMap ? (
             <div className="file-card">
               <div className="file-row">
@@ -1010,7 +1020,7 @@ export default function StudioApp() {
                   onChange={(e) => setRefUrl(e.target.value)}
                   placeholder={t(lang, "วางลิงก์ TikTok, YouTube, Instagram, X หรือภาพ", "Paste a TikTok, YouTube, Instagram, X, or image link")}
                 />
-                <button type="button" className="pill" onClick={() => void prepareReference()} disabled={refBusy || (!refUrl.trim() && !refImages.length)}>
+                <button type="button" className="pill" onClick={() => void prepareReference().catch(() => undefined)} disabled={refBusy || (!refUrl.trim() && !refImages.length)}>
                   {t(lang, "ดึงข้อมูล", "Fetch")}
                 </button>
               </div>
@@ -1104,6 +1114,7 @@ export default function StudioApp() {
             <button className="primary-export build-map" type="button" onClick={startMapBuild} disabled={(!prompt.trim() && !mapName.trim() && !refUrl.trim() && !refImages.length) || running || refBusy}>
               {t(lang, "สร้างแมพ", "Build map")}
             </button>
+          </div>
           </div>
 
           <BotAssistant
@@ -1742,6 +1753,14 @@ function SettingsModal({
       {body}
     </div>
   );
+}
+
+function referenceFailNote(err: unknown, lang: Lang) {
+  const message = err instanceof Error ? err.message : "";
+  if (message === "unsupported_image" || message === "image_too_large") {
+    return t(lang, "ใช้ได้เฉพาะ PNG JPG หรือ WEBP ไม่เกิน 2 MB", "Use PNG, JPG, or WEBP up to 2 MB");
+  }
+  return t(lang, "วิเคราะห์ภาพหรือลิงก์ไม่สำเร็จ ลองอีกครั้ง", "Could not analyze the image or link. Try again.");
 }
 
 function sleep(ms: number) {

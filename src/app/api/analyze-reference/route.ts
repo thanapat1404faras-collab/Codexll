@@ -40,6 +40,14 @@ export async function POST(req: NextRequest) {
     return privateJson({ error: tooLarge ? "payload_too_large" : "invalid_json" }, tooLarge ? 413 : 400);
   }
 
+  try {
+    return await analyzeReference(body);
+  } catch {
+    return privateJson({ error: "reference_failed" }, 500);
+  }
+}
+
+async function analyzeReference(body: Body) {
   const url = String(body.url || "").trim().slice(0, 500);
   const images = Array.isArray(body.images)
     ? body.images.filter((item) => typeof item === "string" && IMAGE_DATA.test(item) && item.length <= 1_800_000).slice(0, 3)

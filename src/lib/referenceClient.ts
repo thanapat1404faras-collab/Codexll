@@ -59,7 +59,7 @@ export async function pullReference(opts: {
       referenceFocus: opts.referenceFocus || "",
     }),
   });
-  const data = (await res.json()) as {
+  let data: {
     error?: string;
     detail?: string;
     retryAfter?: number | null;
@@ -70,6 +70,11 @@ export async function pullReference(opts: {
     blocked?: boolean;
     vision?: boolean;
   };
+  try {
+    data = (await res.json()) as typeof data;
+  } catch {
+    throw new Error("reference_failed");
+  }
   if (data.error === "quota_exhausted" || res.status === 429) {
     throw new QuotaError(data.detail || "quota_exhausted", data.retryAfter ?? null);
   }
