@@ -1,6 +1,7 @@
 import { applyGrokCodexCoop, defaultSettings, PIPELINE_REV } from "./catalog";
 import { createEvolutionState, normalizeEvolutionState, type AgentEvolutionState } from "./evolution";
 import type { AgentId, AppSettings } from "./types";
+import { loadUiTheme, normalizeUiTheme } from "./uiTheme";
 
 const SETTINGS_KEY = "roblox-ai-studio-flow:settings";
 const CACHE_KEY = "roblox-ai-studio-flow:cache";
@@ -35,6 +36,7 @@ export function loadSettings(): AppSettings {
       googleCseKey: String(parsed.googleCseKey || ""),
       googleCseCx: String(parsed.googleCseCx || ""),
       serperKey: String(parsed.serperKey || ""),
+      uiTheme: normalizeUiTheme(parsed.uiTheme || loadUiTheme()),
     };
     if (merged.pipelineRev !== PIPELINE_REV) {
       return applyGrokCodexCoop({ ...merged, tokenBudget: Math.max(merged.tokenBudget || 0, 8000) });

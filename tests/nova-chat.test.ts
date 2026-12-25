@@ -154,23 +154,29 @@ test("nova-chat keeps casual Thai chat short and human", async () => {
 
 test("NOVA commands open apps, switch zones, and answer Bangkok time", () => {
   const discord = parseNovaCommand("เปิด Discord");
-  assert.equal(discord?.type, "app");
-  if (discord?.type === "app") {
-    assert.equal(discord.app.protocol, "discord://");
-    assert.equal(appOpenedReply(discord.app, "th"), "เปิด Discord ให้แล้วนะ");
+  assert.equal(discord?.type, "pc-open");
+  if (discord?.type === "pc-open") {
+    assert.equal(discord.fallback?.protocol, "discord://");
+    assert.equal(appOpenedReply(discord.fallback!, "th"), "เปิด Discord ให้แล้วนะ");
   }
-  assert.equal(parseNovaCommand("เปิด Roblox Studio")?.type, "app");
-  assert.equal(parseNovaCommand("เปิด LINE")?.type, "app");
-  assert.equal(parseNovaCommand("เปิด VS Code")?.type, "app");
-  assert.equal(parseNovaCommand("เปิด Antigravity")?.type, "app");
-  assert.equal(parseNovaCommand("เปิด Steam")?.type, "app");
-  assert.equal(parseNovaCommand("เปิด TikTok LIVE Studio")?.type, "app");
-  assert.equal(parseNovaCommand("เปิด Roblox")?.type, "app");
-  assert.equal(parseNovaCommand("เปิด Grok Bot")?.type, "app");
+  assert.equal(parseNovaCommand("เปิด Roblox Studio")?.type, "pc-open");
+  assert.equal(parseNovaCommand("เปิด LINE")?.type, "pc-open");
+  assert.equal(parseNovaCommand("เปิด VS Code")?.type, "pc-open");
+  assert.equal(parseNovaCommand("เปิด Antigravity")?.type, "pc-open");
+  assert.equal(parseNovaCommand("เปิด Steam")?.type, "pc-open");
+  assert.equal(parseNovaCommand("เปิด TikTok LIVE Studio")?.type, "pc-open");
+  assert.equal(parseNovaCommand("เปิด Roblox")?.type, "pc-open");
+  assert.equal(parseNovaCommand("เปิด Grok Bot")?.type, "pc-open");
+  assert.equal(parseNovaCommand("เปิด Blender")?.type, "pc-open");
+  assert.equal(parseNovaCommand("เปิดเครื่องคิดเลข")?.type, "pc-open");
+  assert.equal(parseNovaCommand("ปิด Discord")?.type, "pc-close");
+  assert.equal(parseNovaCommand("คอมเปิดอะไรอยู่บ้าง")?.type, "pc-list");
+  assert.equal(parseNovaCommand("ปิดเสียงคอม")?.type, "pc-volume");
+  assert.equal(parseNovaCommand("ล็อกหน้าจอคอม")?.type, "pc-lock");
   const studio = parseNovaCommand("เปิด Roblox Studio");
   const player = parseNovaCommand("เปิด Roblox");
-  assert.equal(studio?.type === "app" ? studio.app.id : "", "roblox-studio");
-  assert.equal(player?.type === "app" ? player.app.id : "", "roblox-player");
+  assert.equal(studio?.type === "pc-open" ? studio.fallback?.id : "", "roblox-studio");
+  assert.equal(player?.type === "pc-open" ? player.fallback?.id : "", "roblox-player");
   assert.deepEqual(parseNovaCommand("ไปโซนสร้างแมพ"), { type: "zone", zone: "map" });
   assert.deepEqual(parseNovaCommand("เปิดหน้าแอป"), { type: "zone", zone: "apps" });
   assert.equal(zoneSwitchedReply("map", "th"), "ไปโซนสร้างแมพให้แล้วนะ");

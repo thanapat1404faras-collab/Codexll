@@ -28,9 +28,13 @@ import {
   bangkokDateReply,
   bangkokTimeReply,
   parseNovaCommand,
+  pcClosedReply,
+  pcOfflineReply,
+  pcOpenedReply,
   zoneSwitchedReply,
   type NovaZone,
 } from "@/lib/novaCommands";
+import { fetchPcLinkStatus, runPcLinkCommand } from "@/lib/pcLinkClient";
 import type { AppSettings, Lang } from "@/lib/types";
 
 type ChatMessage = {
@@ -383,9 +387,16 @@ const BotAssistant = forwardRef<BotAssistantHandle, Props>(function BotAssistant
       }
       const command = parseNovaCommand(clean);
       const turnLangNow = detectNovaLang(clean, langRef.current);
-      if (command?.type === "app") {
-        launchLocalApp(command.app.protocol);
-        await reply(appOpenedReply(command.app, turnLangNow), true);
+      if (command?.type === "app" || command?.type === "pc-open") {
+        const appName = command.type === "pc-open" ? command.appName : command.app.name;
+        const fallback = command.type === "pc-open" ? command.fallback : command.app;
+        const spoken = await runOpenCommand(appName, fallback?.protocol || "", turnLangNow);
+        await reply(spoken, true);
+        return;
+      }
+      if (command?.type === "pc-close" || command?.type === "pc-list" || command?.type === "pc-volume" || command?.type === "pc-lock" || command?.type === "pc-url") {
+        const spoken = await runPcControl(command, turnLangNow);
+        await reply(spoken, true);
         return;
       }
       if (command?.type === "zone") {
@@ -451,6 +462,56 @@ const BotAssistant = forwardRef<BotAssistantHandle, Props>(function BotAssistant
         resumeListening();
       }
     }
+  }
+
+  async function runOpenCommand(appName: string, protocol: string, langNow: "th" | "en") {
+    try {
+      const status = await fetchPcLinkStatus();
+      if (status.online) {
+        const result = await runPcLinkCommand({ action: "open_app", appName });
+        return result.ok ? pcOpenedReply(appName, langNow) : result.message;
+      }
+    } catch {
+      /* fall back to the local URI launch when the relay is unavailable */
+    }
+    if (protocol) {
+      launchLocalApp(protocol);
+      return appOpenedReply({ id: "", name: appName, protocol, category: "create", descriptionTh: "", descriptionEn: "" }, langNow);
+    }
+    return pcOfflineReply(langNow, "open");
+  }
+
+  async function runPcControl(
+    command: Exclude<ReturnType<typeof parseNovaCommand>, null>,
+    langNow: "th" | "en",
+  ) {
+    try {
+      const status = await fetchPcLinkStatus();
+      if (!status.online) return pcOfflineReply(langNow, command.type === "pc-close" ? "close" : "control");
+      if (command.type === "pc-close") {
+        const result = await runPcLinkCommand({ action: "close_app", appName: command.appName });
+        return result.ok ? pcClosedReply(command.appName, langNow) : result.message;
+      }
+      if (command.type === "pc-list") {
+        const result = await runPcLinkCommand({ action: "list_running_apps" });
+        return result.message;
+      }
+      if (command.type === "pc-volume") {
+        const result = await runPcLinkCommand({ action: "set_volume", mute: command.mute, level: command.level });
+        return result.ok ? result.message : result.message;
+      }
+      if (command.type === "pc-lock") {
+        const result = await runPcLinkCommand({ action: "lock_screen" });
+        return result.ok ? (langNow === "th" ? "ล็อกหน้าจอคอมให้แล้วนะ" : "Locked the PC.") : result.message;
+      }
+      if (command.type === "pc-url") {
+        const result = await runPcLinkCommand({ action: "open_url", url: command.url });
+        return result.ok ? (langNow === "th" ? "เปิดลิงก์บนคอมให้แล้วนะ" : "Opened the link on the PC.") : result.message;
+      }
+    } catch {
+      return pcOfflineReply(langNow, command.type === "pc-close" ? "close" : "control");
+    }
+    return pcOfflineReply(langNow, "control");
   }
 
   async function reply(

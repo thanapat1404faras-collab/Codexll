@@ -339,6 +339,7 @@ export function defaultSettings(): AppSettings {
   >;
   const base: AppSettings = {
     lang: "th",
+    uiTheme: "obsidian",
     tokenMode: "eco",
     tokenBudget: 8000,
     cacheEnabled: true,

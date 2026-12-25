@@ -2,9 +2,13 @@
 
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { fetchPcLinkStatus } from "@/lib/pcLinkClient";
+import { applyUiTheme, UI_THEME_META, UI_THEMES } from "@/lib/uiTheme";
 import AetherforgeMark from "./AetherforgeMark";
 import BotAssistant, { type BotAssistantHandle } from "./BotAssistant";
 import LocalAppsZone from "./LocalAppsZone";
+import PcLinkPanel from "./PcLinkPanel";
+import PcTelemetryHud from "./PcTelemetryHud";
 import {
   AGENT_META,
   AGENT_ORDER,
@@ -184,6 +188,10 @@ export default function StudioApp() {
   useEffect(() => {
     if (hydrated) saveSettings(settings);
   }, [settings, hydrated]);
+
+  useEffect(() => {
+    applyUiTheme(settings.uiTheme);
+  }, [settings.uiTheme]);
 
   useEffect(() => {
     if (!settingsOpen) return;
@@ -929,6 +937,7 @@ export default function StudioApp() {
               {t(lang, `ยืนยัน ${waitingGate}`, `Confirm ${waitingGate}`)}
             </button>
           ) : null}
+          <PcLinkBadge lang={lang} />
           <button className="icon-quiet" type="button" onClick={openSettings} aria-label={t(lang, "ตั้งค่า", "Settings")}>
             ⚙
           </button>
@@ -944,6 +953,8 @@ export default function StudioApp() {
           </button>
         </div>
       </header>
+
+      <PcTelemetryHud lang={lang} onOpenSetup={() => setZone("apps")} />
 
       <nav className="zone-switch" aria-label={t(lang, "สลับโซนทำงาน", "Switch workspace zone")}>
         <button
@@ -972,6 +983,18 @@ export default function StudioApp() {
         >
           <b>{t(lang, "แอปในเครื่อง", "Apps")}</b>
           <span>{t(lang, "เปิดโปรแกรมบนเครื่องด้วยโปรโตคอล", "Launch installed desktop apps")}</span>
+        </button>
+      </nav>
+
+      <nav className="mobile-dock" aria-label={t(lang, "เมนูมือถือ", "Mobile navigation")}>
+        <button type="button" className={zone === "map" ? "on" : ""} onClick={() => setZone("map")}>
+          {t(lang, "สร้างแมพ", "Map")}
+        </button>
+        <button type="button" className={zone === "nova" ? "on" : ""} onClick={() => setZone("nova")}>
+          NOVA
+        </button>
+        <button type="button" className={zone === "apps" ? "on" : ""} onClick={() => setZone("apps")}>
+          {t(lang, "แอปคอม", "PC apps")}
         </button>
       </nav>
 
@@ -1380,6 +1403,37 @@ export default function StudioApp() {
               <h2>{t(lang, "ตั้งค่า", "Settings")}</h2>
               <button className="icon-quiet" type="button" onClick={() => setSettingsOpen(false)} aria-label={t(lang, "ปิด", "Close")}>×</button>
             </header>
+
+            <section>
+              <h3>{t(lang, "เชื่อมมือถือ", "Phone and PC Link")}</h3>
+              <PcLinkPanel lang={lang} compact />
+            </section>
+
+            <section>
+              <h3>{t(lang, "ธีม", "Theme")}</h3>
+              <div className="theme-switch" role="radiogroup" aria-label={t(lang, "ธีมของเว็บ", "Site theme")}>
+                {UI_THEMES.map((theme) => {
+                  const meta = UI_THEME_META[theme];
+                  const active = settings.uiTheme === theme;
+                  return (
+                    <button
+                      key={theme}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      className={`theme-option ${active ? "on" : ""}`}
+                      onClick={() => updateSettings({ uiTheme: theme })}
+                    >
+                      <span className={`theme-swatch ${theme}`} aria-hidden="true" />
+                      <span>
+                        <b>{lang === "th" ? meta.nameTh : meta.nameEn}</b>
+                        <small>{lang === "th" ? meta.hintTh : meta.hintEn}</small>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
 
             <section>
               <h3>{t(lang, "ภาษา", "Language")}</h3>
@@ -1885,6 +1939,33 @@ function SettingsModal({
     <div className="modal-back" onClick={onClose}>
       {body}
     </div>
+  );
+}
+
+function PcLinkBadge({ lang }: { lang: Lang }) {
+  const [online, setOnline] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    async function refresh() {
+      try {
+        const status = await fetchPcLinkStatus();
+        if (alive) setOnline(Boolean(status.online));
+      } catch {
+        if (alive) setOnline(false);
+      }
+    }
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 2500);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+  return (
+    <span className={`status-pill pc-link-pill ${online ? "on" : ""}`} title={t(lang, "สถานะ NOVA PC Link", "NOVA PC Link status")}>
+      <i />
+      {online ? t(lang, "PC Online", "PC Online") : t(lang, "PC Offline", "PC Offline")}
+    </span>
   );
 }
 

@@ -10,6 +10,7 @@ import {
   saveHiddenApps,
   type LocalApp,
 } from "@/lib/localApps";
+import PcLinkPanel from "./PcLinkPanel";
 import type { Lang } from "@/lib/types";
 
 export default function LocalAppsZone({ lang }: { lang: Lang }) {
@@ -70,6 +71,8 @@ export default function LocalAppsZone({ lang }: { lang: Lang }) {
           </button>
         </div>
       </header>
+
+      <PcLinkPanel lang={lang} />
 
       {LOCAL_APP_CATEGORIES.map((category) => {
         const apps = visible.filter((app) => app.category === category.id);

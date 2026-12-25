@@ -8,7 +8,13 @@ export type NovaCommand =
   | { type: "zone"; zone: NovaZone }
   | { type: "time" }
   | { type: "date" }
-  | { type: "search"; query: string };
+  | { type: "search"; query: string }
+  | { type: "pc-open"; appName: string; fallback?: LocalApp }
+  | { type: "pc-close"; appName: string }
+  | { type: "pc-list" }
+  | { type: "pc-volume"; mute?: boolean; level?: number }
+  | { type: "pc-lock" }
+  | { type: "pc-url"; url: string };
 
 const APP_ALIASES: { id: string; pattern: RegExp }[] = [
   { id: "roblox-studio", pattern: /(roblox\s*studio|โรบล็อกซ์\s*สตูดิโอ|สตูดิโอโรบล็อก)/i },
@@ -44,8 +50,25 @@ export function parseNovaCommand(text: string): NovaCommand | null {
     return { type: "zone", zone: "apps" };
   }
 
+  if (/(คอมเปิดอะไรอยู่|เช็กแอปที่เปิดอยู่|เช็คแอปที่เปิดอยู่|แอปที่เปิดอยู่|what(?:'s| is) open|running apps)/i.test(clean)) {
+    return { type: "pc-list" };
+  }
+  if (/(ปิดเสียงคอม|mute (?:the )?(?:pc|computer)|ปิดเสียงเครื่อง)/i.test(clean)) return { type: "pc-volume", mute: true };
+  if (/(เปิดเสียงคอม|unmute (?:the )?(?:pc|computer)|เปิดเสียงเครื่อง)/i.test(clean)) return { type: "pc-volume", mute: false };
+  if (/(ล็อกหน้าจอคอม|ล็อคหน้าจอคอม|lock (?:the )?(?:pc|screen|computer))/i.test(clean)) return { type: "pc-lock" };
+  const volume = /(?:ตั้งเสียงคอม|set volume(?: to)?)\s*(\d{1,3})/i.exec(clean);
+  if (volume?.[1]) return { type: "pc-volume", level: Math.max(0, Math.min(100, Number(volume[1]))) };
+
+  const close = /^(?:ปิด|close|quit)\s+(.+)$/i.exec(clean);
+  if (close?.[1] && !/^(เสียง|หน้าแอป)/.test(close[1])) return { type: "pc-close", appName: close[1].trim() };
+
+  const openUrl = /^(?:เปิด|open)\s+(https?:\/\/\S+)$/i.exec(clean);
+  if (openUrl?.[1]) return { type: "pc-url", url: openUrl[1] };
+
   if (/^(เปิด|open|launch)\b/i.test(clean) || /^(เปิด)/.test(clean)) {
     const app = matchApp(clean);
+    const appName = clean.replace(/^(?:เปิด|open|launch)\s*/i, "").trim();
+    if (appName) return { type: "pc-open", appName, fallback: app || undefined };
     if (app) return { type: "app", app };
   }
 
@@ -78,6 +101,22 @@ export function bangkokDateReply(lang: "th" | "en", now = new Date()) {
 
 export function appOpenedReply(app: LocalApp, lang: "th" | "en") {
   return lang === "th" ? `เปิด ${app.name} ให้แล้วนะ` : `Opening ${app.name}.`;
+}
+
+export function pcOfflineReply(lang: "th" | "en", action: "close" | "open" | "control") {
+  if (lang === "en") {
+    if (action === "close") return "The PC is offline. Run NOVA-PC-Link.bat on the computer first.";
+    return "The PC is offline. Run NOVA-PC-Link.bat on the computer first.";
+  }
+  return "ยังไม่เชื่อมคอม เปิด NOVA-PC-Link.bat บนคอมก่อนนะ";
+}
+
+export function pcOpenedReply(appName: string, lang: "th" | "en") {
+  return lang === "th" ? `เปิด ${appName} บนคอมให้แล้วนะ` : `Opened ${appName} on the PC.`;
+}
+
+export function pcClosedReply(appName: string, lang: "th" | "en") {
+  return lang === "th" ? `ปิด ${appName} บนคอมให้แล้วนะ` : `Closed ${appName} on the PC.`;
 }
 
 export function zoneSwitchedReply(zone: NovaZone, lang: "th" | "en") {

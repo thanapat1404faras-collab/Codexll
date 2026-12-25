@@ -1,5 +1,7 @@
 export type Lang = "th" | "en";
 
+export type UiTheme = "obsidian" | "platinum" | "crimson";
+
 export type AgentId =
   | "director"
   | "planner"
@@ -159,6 +161,7 @@ export type ProviderConfig = {
 
 export type AppSettings = {
   lang: Lang;
+  uiTheme: UiTheme;
   tokenMode: TokenMode;
   tokenBudget: number;
   cacheEnabled: boolean;
