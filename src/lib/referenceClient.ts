@@ -1,4 +1,5 @@
 import { QuotaError } from "./quota";
+import { readJson } from "./readJson";
 import { analyzePixels, blueprintFromText, deriveMapName, mergeBlueprint } from "./reference";
 import type { ReferenceBlueprint } from "./types";
 
@@ -71,7 +72,7 @@ export async function pullReference(opts: {
     vision?: boolean;
   };
   try {
-    data = (await res.json()) as typeof data;
+    data = await readJson<typeof data>(res);
   } catch {
     throw new Error("reference_failed");
   }

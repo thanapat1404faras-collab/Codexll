@@ -1,4 +1,5 @@
-import type { MapSpec } from "./types";
+import { MAX_ROBLOX_FILE_BYTES, mergeRobloxFile, parseRobloxFile } from "./robloxFileClient";
+import type { ArtifactBundle, MapSpec } from "./types";
 
 export type LinkedMap = {
   fileName: string;
@@ -70,33 +71,29 @@ export function isPickerAbort(error: unknown) {
   return error instanceof DOMException && error.name === "AbortError";
 }
 
+export { MAX_ROBLOX_FILE_BYTES };
+
 export async function parseLinkedMap(file: File): Promise<LinkedMap> {
-  const form = new FormData();
-  form.set("action", "parse");
-  form.set("file", file);
-  const res = await fetch("/api/roblox-file", { method: "POST", body: form });
-  const data = (await res.json()) as LinkedMap & { error?: string };
-  if (!res.ok) throw new Error(data.error || "parse_failed");
-  return data;
+  if (file.size > MAX_ROBLOX_FILE_BYTES) throw new Error("file_too_large");
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const parsed = parseRobloxFile(bytes, file.name || "map.rbxl");
+  return {
+    fileName: file.name || "map.rbxl",
+    format: parsed.format,
+    kind: parsed.kind,
+    counts: parsed.counts,
+    summary: parsed.summary,
+    preview: parsed.preview,
+  };
 }
 
 export async function mergeLinkedMap(file: File, artifacts: unknown, mapName: string): Promise<SavedMap> {
-  const form = new FormData();
-  form.set("action", "merge");
-  form.set("file", file);
-  form.set("artifacts", JSON.stringify(artifacts));
-  form.set("mapName", mapName);
-  const res = await fetch("/api/roblox-file", { method: "POST", body: form });
-  if (!res.ok) {
-    const data = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(data.error || "merge_failed");
+  const bundle = artifacts as ArtifactBundle;
+  if (!bundle?.map || !Array.isArray(bundle.map.parts) || !Array.isArray(bundle.scripts)) {
+    throw new Error("invalid_artifacts");
   }
-  return {
-    fileName: decodeURIComponent(res.headers.get("X-File-Name") || file.name),
-    bytes: new Uint8Array(await res.arrayBuffer()),
-    format: res.headers.get("X-File-Format") === "binary" ? "binary" : "xml",
-    note: decodeURIComponent(res.headers.get("X-Save-Note") || ""),
-  };
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  return mergeRobloxFile(bytes, file.name || "map.rbxl", bundle, mapName);
 }
 
 export async function writeLinkedFile(handle: FileSystemFileHandle, bytes: Uint8Array) {

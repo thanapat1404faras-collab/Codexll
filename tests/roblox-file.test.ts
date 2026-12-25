@@ -7,6 +7,7 @@ import { decompress } from "fzstd";
 import { readBinary, readXml } from "rbx-dom";
 import { parseBinaryPlace, readBinaryChunks } from "../src/lib/robloxBinary.ts";
 import { detectRobloxFormat, mergeRobloxFile, parseRobloxFile } from "../src/lib/robloxFile.ts";
+import { mergeRobloxFile as mergeRobloxFileClient, parseRobloxFile as parseRobloxFileClient } from "../src/lib/robloxFileClient.ts";
 import type { ArtifactBundle } from "../src/lib/types.ts";
 
 const PLACE_XML = `<?xml version="1.0" encoding="utf-8"?>
@@ -203,6 +204,12 @@ test("parses a binary rbxl and keeps workspace parts", () => {
 
 test("merges AI content into xml and binary places and round-trips", () => {
   const xmlBytes = new TextEncoder().encode(PLACE_XML);
+  const xmlClient = parseRobloxFileClient(xmlBytes, "place.rbxlx");
+  assert.equal(xmlClient.format, "xml");
+  assert.ok(xmlClient.preview.parts.some((part) => part.name === "KeepMe"));
+  const xmlClientSaved = mergeRobloxFileClient(xmlBytes, "place.rbxlx", artifacts(), "เมืองอนาคต");
+  assert.match(new TextDecoder().decode(xmlClientSaved.bytes), /AI_Generated_Map/);
+
   const xmlSaved = mergeRobloxFile(xmlBytes, "place.rbxlx", artifacts(), "เมืองอนาคต");
   assert.equal(xmlSaved.format, "xml");
   assert.match(xmlSaved.fileName, /\.rbxlx$/);
@@ -366,4 +373,30 @@ test("reads the user's real Studio rbxl, including every Zstd chunk", () => {
   }
   assert.ok(reopened.instances.some((inst) => inst.name === "Baseplate"));
   assert.ok(reopened.instances.some((inst) => inst.name === "AI_Pad"));
+
+  const clientParsed = parseRobloxFileClient(view, "user-real-studio.rbxl");
+  assert.equal(clientParsed.format, "binary");
+  assert.equal(clientParsed.kind, "place");
+  assert.ok(clientParsed.preview.parts.some((part) => part.name === "Baseplate"));
+  const clientSaved = mergeRobloxFileClient(view, "user-real-studio.rbxl", artifacts(), "เมืองอนาคต");
+  const clientReopened = parseBinaryPlace(clientSaved.bytes, clientSaved.fileName);
+  assert.ok(clientReopened.instances.some((inst) => inst.name === "AI_Generated_Map"));
+  assert.ok(clientReopened.instances.some((inst) => inst.name === "Baseplate"));
+  for (const chunk of original.chunks) {
+    if (chunk.name === "PRNT" || chunk.name === "END") continue;
+    assert.ok(
+      readBinaryChunks(clientSaved.bytes).chunks.some((next) => next.name === chunk.name && Buffer.from(next.bytes).equals(Buffer.from(chunk.bytes))),
+      `client merge rewrote ${chunk.name}`,
+    );
+  }
+});
+
+test("browser map modules stay free of Node and rbx-dom imports", () => {
+  for (const file of ["../src/lib/robloxBinary.ts", "../src/lib/robloxFileClient.ts", "../src/lib/mapFileClient.ts", "../src/lib/robloxXml.ts"]) {
+    const source = fs.readFileSync(new URL(file, import.meta.url), "utf8");
+    assert.doesNotMatch(source, /from ["']node:|from ["']rbx-dom["']|require\(/);
+    assert.doesNotMatch(source, /\bBuffer\b/);
+  }
+  const client = fs.readFileSync(new URL("../src/lib/mapFileClient.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(client, /\/api\/roblox-file/);
 });

@@ -1,11 +1,6 @@
 import { decompress as decompressFzstd } from "fzstd";
-import * as zlib from "node:zlib";
 import type { ParsedRobloxMap, MapTreeNode } from "./robloxXml";
 import type { ArtifactBundle, LuauScript, MapPart, MapSpec, MaterialName } from "./types";
-
-const zstdDecompressSync = (zlib as typeof zlib & {
-  zstdDecompressSync?: (buf: Uint8Array) => Uint8Array;
-}).zstdDecompressSync;
 
 const MAGIC = "<roblox!";
 const SIGNATURE = [0x89, 0xff, 0x0d, 0x0a, 0x1a, 0x0a];
@@ -736,15 +731,7 @@ function unzigzag(value: number) {
 }
 
 function decompressZstd(raw: Uint8Array) {
-  const input = ownedBytes(raw);
-  if (typeof zstdDecompressSync === "function") {
-    try {
-      return ownedBytes(zstdDecompressSync(input));
-    } catch {
-      // Node's decoder is preferred, and fzstd covers frames it rejects.
-    }
-  }
-  return ownedBytes(decompressFzstd(input));
+  return ownedBytes(decompressFzstd(ownedBytes(raw)));
 }
 
 function ownedBytes(bytes: Uint8Array) {

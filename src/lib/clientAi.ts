@@ -1,4 +1,5 @@
 import { QuotaError } from "./quota";
+import { readJson } from "./readJson";
 
 import type { ProviderConfig } from "./types";
 
@@ -26,13 +27,13 @@ export async function callModel(opts: {
       maxTokens: opts.maxTokens,
     }),
   });
-  const data = (await res.json()) as {
+  const data = await readJson<{
     text?: string;
     error?: string;
     detail?: string;
     retryAfter?: number | null;
     usage?: { prompt?: number; completion?: number };
-  };
+  }>(res);
   if (data.error === "quota_exhausted" || data.error === "rate_limited" || res.status === 429) {
     throw new QuotaError(data.detail || data.error || "quota_exhausted", data.retryAfter ?? null);
   }
@@ -56,7 +57,7 @@ export async function call3d(opts: {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(opts),
   });
-  const data = (await res.json()) as { modelUrl?: string; error?: string; detail?: string };
+  const data = await readJson<{ modelUrl?: string; error?: string; detail?: string }>(res);
   if (!res.ok) throw new Error(data.detail || data.error || "3d_failed");
   return data.modelUrl || "";
 }
@@ -95,10 +96,10 @@ async function callLocal(opts: {
   });
   if (res.status === 429) throw new QuotaError("local_429", null);
   if (!res.ok) throw new Error(`local_${res.status}`);
-  const data = (await res.json()) as {
+  const data = await readJson<{
     choices?: { message?: { content?: string } }[];
     usage?: { prompt_tokens?: number; completion_tokens?: number };
-  };
+  }>(res);
   return {
     text: data.choices?.[0]?.message?.content || "",
     tokensIn: data.usage?.prompt_tokens || 0,

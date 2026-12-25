@@ -52,6 +52,7 @@ import { loadEvolution, loadSettings, readCache, saveEvolution, saveSettings, wr
 import {
   isPickerAbort,
   isPickerGestureError,
+  MAX_ROBLOX_FILE_BYTES,
   mergeLinkedMap,
   parseLinkedMap,
   pickMapFile,
@@ -639,8 +640,8 @@ export default function StudioApp() {
   async function linkMapFile(file: File, handle: FileSystemFileHandle | null) {
     setUploadNote("");
     setNeedsFilePick(false);
-    if (file.size > 12_000_000) {
-      setUploadNote(t(lang, "ไฟล์ใหญ่เกิน 12 MB", "File is larger than 12 MB"));
+    if (file.size > MAX_ROBLOX_FILE_BYTES) {
+      setUploadNote(t(lang, "ไฟล์ใหญ่เกิน 64 MB", "File is larger than 64 MB"));
       return "";
     }
     try {

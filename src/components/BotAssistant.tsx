@@ -450,7 +450,8 @@ const BotAssistant = forwardRef<BotAssistantHandle, Props>(function BotAssistant
           lang: speechLang,
         }),
       });
-      if (!response.ok) throw new Error("tts_http");
+      const type = response.headers.get("content-type") || "";
+      if (!response.ok || type.includes("text/html") || type.includes("application/json")) throw new Error("tts_http");
       const blob = await response.blob();
       if (gen !== speakGen.current) return;
       await playBlob(blob, gen);
