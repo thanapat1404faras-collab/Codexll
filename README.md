@@ -1,6 +1,6 @@
 # Roblox AI Studio Flow
 
-แดชบอร์ดเว็บโทนมืดสำหรับออกแบบและสร้างแมพ Roblox Studio ด้วยทีมเอเจนต์ AI แบบสตูดิโอเกม
+เว็บไซต์แนวอนาคตสำหรับออกแบบและสร้างแมพ Roblox Studio ด้วยทีมเอเจนต์ AI แบบสตูดิโอเกม ใช้งานได้ทั้งบนคอมพิวเตอร์และโทรศัพท์
 
 A dark, Thai-first multi-agent dashboard that reads an uploaded Roblox map, extends it with procedural 3D assets, VFX/lighting, and Luau scripts, then downloads the updated `.rbxlx` / `.rbxmx` file for Roblox Studio.
 

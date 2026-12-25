@@ -51,12 +51,22 @@ export default function FlowBoard({ lang, statuses, enabled, selected, onSelect 
         "packager",
       ];
       const next: string[] = [];
+      const vertical = box.width < 900;
       for (let i = 0; i < order.length - 1; i += 1) {
         const a = nodes.current[order[i]];
         const b = nodes.current[order[i + 1]];
         if (!a || !b) continue;
         const ar = a.getBoundingClientRect();
         const br = b.getBoundingClientRect();
+        if (vertical) {
+          const x1 = ar.left + ar.width / 2 - box.left;
+          const y1 = ar.bottom - box.top;
+          const x2 = br.left + br.width / 2 - box.left;
+          const y2 = br.top - box.top;
+          const my = (y1 + y2) / 2;
+          next.push(`M ${x1} ${y1} C ${x1} ${my}, ${x2} ${my}, ${x2} ${y2}`);
+          continue;
+        }
         const x1 = ar.right - box.left;
         const y1 = ar.top + ar.height / 2 - box.top;
         const x2 = br.left - box.left;

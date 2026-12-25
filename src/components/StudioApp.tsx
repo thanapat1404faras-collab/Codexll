@@ -4,12 +4,17 @@ import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Boxes,
+  Coins,
   Download,
+  Menu,
+  Mic,
   Pause,
   Play,
-  Settings2,
   Sparkles,
   Square,
+  Upload,
+  Users,
+  X,
 } from "lucide-react";
 import BotAssistant from "./BotAssistant";
 import FlowBoard from "./FlowBoard";
@@ -122,6 +127,8 @@ export default function StudioApp() {
   const [scriptPick, setScriptPick] = useState(0);
   const [botName, setBotName] = useState("NOVA");
   const [exportPane, setExportPane] = useState<"files" | "bridge">("files");
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [heroIndex, setHeroIndex] = useState(0);
   const pausedRef = useRef(false);
   const stopRef = useRef(false);
   const gateRef = useRef<(() => void) | null>(null);
@@ -138,6 +145,30 @@ export default function StudioApp() {
   useEffect(() => {
     if (hydrated) saveSettings(settings);
   }, [settings, hydrated]);
+
+  useEffect(() => {
+    if (!settingsOpen && !helpOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setSettingsOpen(false);
+      setHelpOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [settingsOpen, helpOpen]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMenuOpen(false);
+    };
+    document.body.style.overflow = "hidden";
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = "";
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [menuOpen]);
 
   const reports = useMemo(
     () => AGENT_ORDER.filter((id) => outputs[id]).map((id) => ({ id, ...outputs[id]! })),
@@ -527,74 +558,143 @@ export default function StudioApp() {
       ? t(lang, "Roblox Studio เชื่อมต่อแล้ว", "Roblox Studio connected")
       : t(lang, "Roblox Studio ยังไม่เชื่อมต่อ", "Roblox Studio not connected");
   const guideStep = artifacts ? 3 : running ? 2 : 1;
+  const heroTemplate = TEMPLATES[heroIndex] ?? TEMPLATES[0];
+
+  function scrollToSection(id: string) {
+    setMenuOpen(false);
+    document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  function openSettings() {
+    setMenuOpen(false);
+    setSettingsOpen(true);
+  }
+
+  function startFromHero() {
+    if (heroTemplate) setPrompt(lang === "th" ? heroTemplate.th : heroTemplate.en);
+    scrollToSection("workspace");
+  }
+
+  const navLinks = (
+    <>
+      <button type="button" onClick={() => scrollToSection("home")}>{t(lang, "หน้าแรก", "Home")}</button>
+      <button type="button" onClick={() => scrollToSection("section-bot")}>{t(lang, "คุยกับ Bot", "Talk with Bot")}</button>
+      <button type="button" onClick={() => scrollToSection("section-flow")}>{t(lang, "แผนผังทีม AI", "AI team map")}</button>
+      <button type="button" onClick={() => scrollToSection("section-preview")}>{t(lang, "พรีวิว 3 มิติ", "3D preview")}</button>
+      <button type="button" onClick={openSettings}>{t(lang, "ตั้งค่า AI", "AI settings")}</button>
+    </>
+  );
 
   return (
-    <div className="studio">
-      <header className="topbar">
-        <div className="brand">
+    <div className="site">
+      <header className="site-nav">
+        <button className="brand" type="button" onClick={() => scrollToSection("home")}>
           <span className="logo-mark">RF</span>
-          <div>
+          <span>
             <strong>Roblox AI Studio Flow</strong>
-            <small>{t(lang, "ศูนย์บัญชาการสร้างแมพแนวอนาคต", "Futuristic map command center")}</small>
+            <small>{t(lang, "สตูดิโอสร้างแมพแนวอนาคต", "Futuristic map studio")}</small>
+          </span>
+        </button>
+        <nav className="nav-links" aria-label={t(lang, "เมนูหลัก", "Main menu")}>
+          {navLinks}
+        </nav>
+        <span className={`live-dot nav-status ${running ? "on" : ""}`}>{overallStatus}</span>
+        <button className="icon-btn nav-extra" type="button" onClick={() => updateSettings({ lang: lang === "th" ? "en" : "th" })}>
+          {lang === "th" ? "EN" : "TH"}
+        </button>
+        <button className="icon-btn nav-extra" type="button" onClick={() => setHelpOpen(true)}>
+          {t(lang, "ช่วยเหลือ", "Help")}
+        </button>
+        <button className="nav-cta" type="button" onClick={() => scrollToSection("workspace")}>
+          {t(lang, "เริ่มสร้างแมพ", "Start a map")}
+        </button>
+        <button
+          className="menu-btn"
+          type="button"
+          aria-expanded={menuOpen}
+          aria-label={t(lang, "เปิดเมนู", "Open menu")}
+          onClick={() => setMenuOpen(true)}
+        >
+          <Menu size={22} />
+        </button>
+      </header>
+
+      {menuOpen ? (
+        <div className="drawer-back" onClick={() => setMenuOpen(false)}>
+          <aside className="drawer" onClick={(e) => e.stopPropagation()} aria-label={t(lang, "เมนูมือถือ", "Mobile menu")}>
+            <button className="drawer-close" type="button" onClick={() => setMenuOpen(false)} aria-label={t(lang, "ปิดเมนู", "Close menu")}>
+              <X size={22} />
+            </button>
+            <nav className="drawer-links">{navLinks}</nav>
+            <div className="drawer-tools">
+              <button type="button" onClick={() => updateSettings({ lang: lang === "th" ? "en" : "th" })}>
+                {lang === "th" ? "EN" : "TH"}
+              </button>
+              <button type="button" onClick={() => { setMenuOpen(false); setHelpOpen(true); }}>
+                {t(lang, "ช่วยเหลือ", "Help")}
+              </button>
+            </div>
+            <button className="nav-cta drawer-cta" type="button" onClick={() => scrollToSection("workspace")}>
+              {t(lang, "เริ่มสร้างแมพ", "Start a map")}
+            </button>
+          </aside>
+        </div>
+      ) : null}
+
+      <section id="home" className="hero">
+        <div className="hero-backdrop" aria-hidden>
+          <span className="hero-grid" />
+          <span className="hero-orb orb-a" />
+          <span className="hero-orb orb-b" />
+        </div>
+        <div className="hero-copy">
+          <p className="hero-eyebrow">ROBLOX AI STUDIO FLOW</p>
+          <h1>{t(lang, "สร้างแมพด้วยทีม AI", "Build maps with an AI team")}</h1>
+          <p className="hero-sub">{t(lang, "สร้างแมพ โมเดล 3 มิติ และเอฟเฟกด้วยทีม AI อัตโนมัติ", "Build maps, 3D models, and effects with an automatic AI team")}</p>
+          <button className="hero-cta" type="button" onClick={startFromHero}>
+            {t(lang, "เริ่มสร้างแมพเลย !", "Start building now!")}
+          </button>
+          <div className="hero-templates" aria-label={t(lang, "แม่แบบแมพเริ่มต้น", "Quick-start map templates")}>
+            {TEMPLATES.map((tpl, index) => (
+              <button
+                key={tpl.id}
+                type="button"
+                className={heroIndex === index ? "on" : ""}
+                onClick={() => {
+                  setHeroIndex(index);
+                  setPrompt(lang === "th" ? tpl.th : tpl.en);
+                }}
+              >
+                <i />
+                <span>{lang === "th" ? tpl.th : tpl.en}</span>
+              </button>
+            ))}
           </div>
         </div>
-        <label className="bot-pill">
-          <span>{t(lang, "ชื่อ Bot", "Bot")}</span>
-          <input
-            value={botName}
-            maxLength={24}
-            onChange={(e) => setBotName(e.target.value)}
-            onBlur={() => setBotName(cleanBotName(botName))}
-            aria-label={t(lang, "ตั้งชื่อ Bot", "Bot name")}
-          />
-        </label>
-        <div className="top-pills">
-          <span className={`live-dot ${running ? "on" : ""}`} title={t(lang, "กำลังทำงานอยู่ตอนนี้", "Running right now")}>
-            {overallStatus}
-          </span>
-          <button className="pill" type="button" onClick={() => setSettingsOpen(true)} title={t(lang, "เลือกผู้ให้บริการ AI", "Choose an AI provider")}>
-            {providerChip}
-          </button>
-          {(["eco", "balanced", "quality"] as TokenMode[]).map((mode) => (
-            <button
-              key={mode}
-              className={settings.tokenMode === mode ? "pill active" : "pill"}
-              onClick={() => updateSettings({ tokenMode: mode })}
-              type="button"
-              title={
-                mode === "eco"
-                  ? t(lang, "ใช้ Token น้อยที่สุด เหมาะกับการลองไอเดีย", "Uses the fewest tokens, good for trying ideas")
-                  : mode === "balanced"
-                    ? t(lang, "สมดุลระหว่างความเร็วกับคุณภาพ", "Balances speed and quality")
-                    : t(lang, "ใช้โมเดลแรงขึ้น งานละเอียดขึ้น", "Uses stronger models for more detail")
-              }
-            >
-              {mode === "eco"
-                ? t(lang, "ประหยัด", "Eco")
-                : mode === "balanced"
-                  ? t(lang, "สมดุล", "Balanced")
-                  : t(lang, "คุณภาพ", "Quality")}
-            </button>
-          ))}
-        </div>
-        <div className="top-actions">
-          <button className="icon-btn" type="button" onClick={() => updateSettings({ lang: lang === "th" ? "en" : "th" })}>
-            {lang === "th" ? "EN" : "TH"}
-          </button>
-          <button
-            className="icon-btn"
-            type="button"
-            onClick={() => setSettingsOpen(true)}
-            title={t(lang, "เลือกผู้ให้บริการ AI ใส่คีย์ และตั้งงบ Token", "Choose an AI provider, add a key, and set the token budget")}
-          >
-            <Settings2 size={16} />
-            {t(lang, "ตั้งค่า AI", "AI settings")}
-          </button>
-          <button className="icon-btn" type="button" onClick={() => setHelpOpen(true)} title={t(lang, "อธิบายว่าแต่ละส่วนทำอะไร", "Explains what each part does")}>
-            {t(lang, "? ปุ่มนี้ทำอะไร", "? What does this do")}
-          </button>
-        </div>
-      </header>
+      </section>
+
+      <section className="feature-strip" aria-label={t(lang, "จุดเด่น", "Highlights")}>
+        <button type="button" onClick={() => scrollToSection("section-map")}>
+          <Upload size={28} />
+          <strong>{t(lang, "ใส่ไฟล์แมพได้เลย", "Upload a map now")}</strong>
+          <small>.rbxlx / .rbxmx</small>
+        </button>
+        <button type="button" onClick={() => scrollToSection("section-flow")}>
+          <Users size={28} />
+          <strong>{t(lang, "ทีม AI แบ่งหน้าที่ครบ", "A full AI team")}</strong>
+          <small>{t(lang, "8 ตำแหน่งแบบสตูดิโอ", "8 studio roles")}</small>
+        </button>
+        <button type="button" onClick={() => scrollToSection("section-bot")}>
+          <Mic size={28} />
+          <strong>{t(lang, "คุยเสียงกับ Bot", "Talk with the Bot")}</strong>
+          <small>{t(lang, "ตั้งชื่อเรียก & เลือกไมค์", "Name it and choose a mic")}</small>
+        </button>
+        <button type="button" onClick={() => scrollToSection("section-tokens")}>
+          <Coins size={28} />
+          <strong>{t(lang, "ประหยัด Token & AI ฟรี", "Save tokens & free AI")}</strong>
+          <small>{t(lang, "เชื่อม Codex / Gemini / Groq", "Connect Codex / Gemini / Groq")}</small>
+        </button>
+      </section>
 
       <div className="step-strip" aria-label={t(lang, "ขั้นตอนใช้งาน", "How to use")}>
         <span className={guideStep === 1 ? "on" : ""}>1. {t(lang, "ใส่ไฟล์แมพ (หรือเริ่มแมพใหม่)", "Upload a map (or start a new one)")}</span>
@@ -604,15 +704,17 @@ export default function StudioApp() {
         <span className={guideStep === 3 ? "on" : ""}>3. {t(lang, "โหลดไฟล์แมพไปเปิดใน Roblox Studio", "Download the map and open it in Roblox Studio")}</span>
       </div>
 
-      <div className="workspace">
-        <section className="zone zone-command">
+      <main id="workspace" className="workspace">
+        <section id="section-map" className="zone zone-command">
           <header className="zone-label">
             <b>1</b>
             <div>
-              <strong>{t(lang, "ไฟล์แมพ & พูดคุยกับ Bot", "Map file & Bot chat")}</strong>
+              <strong>{t(lang, "ใส่ไฟล์แมพ & คุยกับ Bot", "Upload a map & talk with the Bot")}</strong>
               <small>{t(lang, "ใส่แมพ พิมพ์คำสั่ง หรือเรียกชื่อ Bot", "Upload a map, type a command, or call the Bot")}</small>
             </div>
           </header>
+          <div className="command-split">
+            <div className="command-main">
           <input
             ref={fileRef}
             type="file"
@@ -695,6 +797,30 @@ export default function StudioApp() {
               {t(lang, `ยืนยันเกต ${waitingGate} เพื่อไปต่อ`, `Confirm gate ${waitingGate} to continue`)}
             </button>
           ) : null}
+          <div id="section-tokens" className="token-panel">
+            <div className="token-head">
+              <strong>{t(lang, "โหมดประหยัด Token", "Token saver")}</strong>
+              <button className="pill" type="button" onClick={openSettings}>{providerChip}</button>
+            </div>
+            <div className="top-pills">
+              {(["eco", "balanced", "quality"] as TokenMode[]).map((mode) => (
+                <button
+                  key={mode}
+                  className={settings.tokenMode === mode ? "pill active" : "pill"}
+                  onClick={() => updateSettings({ tokenMode: mode })}
+                  type="button"
+                >
+                  {mode === "eco"
+                    ? t(lang, "ประหยัด", "Eco")
+                    : mode === "balanced"
+                      ? t(lang, "สมดุล", "Balanced")
+                      : t(lang, "คุณภาพ", "Quality")}
+                </button>
+              ))}
+            </div>
+          </div>
+            </div>
+            <div id="section-bot" className="command-side">
           <BotAssistant
             lang={lang}
             settings={settings}
@@ -706,6 +832,8 @@ export default function StudioApp() {
               void runWorkflow(nextPrompt);
             }}
           />
+            </div>
+          </div>
           <details className="agent-toggles">
             <summary>{t(lang, "เซสชัน Token และเปิด/ปิดเอเจนต์", "Session tokens and agent toggles")}</summary>
             <div className="meter">
@@ -734,11 +862,11 @@ export default function StudioApp() {
           </details>
         </section>
 
-        <section className="zone zone-flow">
+        <section id="section-flow" className="zone zone-flow">
           <header className="zone-label">
             <b>2</b>
             <div>
-              <strong>{t(lang, "แผนผังทีม AI", "AI team map")}</strong>
+              <strong>{t(lang, "แผนผังทีม AI แบบสด", "Live AI team map")}</strong>
               <small>{t(lang, "ดูว่าแต่ละโหนดกำลังทำอะไร", "See what each node is doing")}</small>
             </div>
           </header>
@@ -749,7 +877,7 @@ export default function StudioApp() {
             </div>
             <div className="activity-now">
               {activeAgents.length === 0 ? (
-                <span>{artifacts ? t(lang, "ทีม AI ทำงานครบแล้ว ไปดาวน์โหลดไฟล์ทางขวาได้เลย", "The AI team finished. Download the file on the right.") : t(lang, "พิมพ์ไอเดีย หรือเรียก Bot แล้วให้ทีม AI เริ่มงาน", "Type an idea or call the Bot, then let the AI team start.")}</span>
+                <span>{artifacts ? t(lang, "ทีม AI ทำงานครบแล้ว เลื่อนลงไปดาวน์โหลดไฟล์ได้เลย", "The AI team finished. Scroll down to download the file.") : t(lang, "พิมพ์ไอเดีย หรือเรียก Bot แล้วให้ทีม AI เริ่มงาน", "Type an idea or call the Bot, then let the AI team start.")}</span>
               ) : (
                 activeAgents.map((id) => (
                   <span key={id} className="now-line"><i />{lang === "th" ? AGENT_META[id].titleTh : AGENT_META[id].titleEn} — {lang === "th" ? AGENT_META[id].doingTh : AGENT_META[id].doingEn}</span>
@@ -811,7 +939,7 @@ export default function StudioApp() {
           </details>
         </section>
 
-        <section className="zone zone-preview">
+        <section id="section-preview" className="zone zone-preview">
           <header className="zone-label">
             <b>3</b>
             <div>
@@ -988,7 +1116,18 @@ export default function StudioApp() {
             </div>
           </details>
         </section>
-      </div>
+      </main>
+
+      {artifacts ? (
+        <div className="mobile-export">
+          <button className="download-map" type="button" onClick={downloadUpdatedMap}>
+            <Download size={16} />
+            {mergedFile
+              ? t(lang, "ดาวน์โหลดไฟล์แมพที่อัปเดตแล้ว", "Download updated map")
+              : t(lang, "ดาวน์โหลดไฟล์แมพใหม่", "Download new map")}
+          </button>
+        </div>
+      ) : null}
 
       {settingsOpen ? (
         <SettingsModal
