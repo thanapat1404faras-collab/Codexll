@@ -2574,7 +2574,8 @@ img, canvas, svg { max-width: 100%; }
 }
 
 .ai-status-badge.fallback,
-.ai-status-badge.warn {
+.ai-status-badge.warn,
+.ai-status-badge.configured {
   border-color: color-mix(in srgb, #ffcc66 55%, var(--line));
 }
 

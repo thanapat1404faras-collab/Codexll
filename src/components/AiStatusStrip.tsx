@@ -67,9 +67,9 @@ function StatusBadge({
       ? missing
       : live
         ? t(lang, `Live API จริง (${status.latencyMs ?? 0} ms)`, `Live API (${status.latencyMs ?? 0} ms)`)
-        : t(lang, `ตั้งค่าคีย์แล้ว แต่ยังเชื่อม Live API ไม่ได้${status.error ? ` · ${status.error}` : ""}`, `Key is set, but the live API check failed${status.error ? ` · ${status.error}` : ""}`);
+        : t(lang, "คีย์ถูกตั้งค่าแล้วบนเซิร์ฟเวอร์", "Key is set on the server");
   return (
-    <div className={`ai-status-badge ${live ? "live" : status?.configured ? "warn" : "fallback"}`}>
+    <div className={`ai-status-badge ${live ? "live" : status?.configured ? "configured" : "fallback"}`}>
       <b>{title}</b>
       <span>{label}</span>
     </div>

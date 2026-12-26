@@ -1,7 +1,7 @@
 export type AiEngineStatus = {
   configured: boolean;
   live: boolean;
-  mode?: "fallback";
+  mode?: "fallback" | "configured";
   latencyMs?: number;
   checkedAt: string;
   error?: string;
