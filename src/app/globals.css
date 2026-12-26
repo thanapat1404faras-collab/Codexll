@@ -2789,6 +2789,42 @@ img, canvas, svg { max-width: 100%; }
   padding: 12px;
 }
 
+@media (min-width: 769px) {
+  .map-workspace {
+    height: auto;
+    min-height: calc(100vh - var(--top) - var(--hud) - 112px);
+    grid-template-rows: auto minmax(260px, 1fr);
+  }
+
+  .map-workspace .zone-pipeline {
+    overflow: visible;
+    min-height: auto;
+  }
+
+  .map-workspace .build-tracker {
+    gap: 8px;
+    padding: 12px;
+  }
+
+  .map-workspace .build-stage-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .map-workspace .build-stage {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 6px 8px;
+  }
+
+  .map-workspace .build-stage em {
+    grid-column: 1 / -1;
+  }
+
+  .map-workspace .build-stage b {
+    overflow-wrap: anywhere;
+  }
+}
+
 @media (max-width: 720px) {
   .build-stage {
     grid-template-columns: minmax(0, 1fr) auto;
