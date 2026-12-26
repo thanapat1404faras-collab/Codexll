@@ -54,7 +54,7 @@ test("generated Blender script sculpts, unwraps, and exports fbx and glb at Robl
   const dir = mkdtempSync(join(tmpdir(), "blender53-"));
   const file = join(dir, blenderScriptName("NeonCity"));
   writeFileSync(file, script);
-  const compiled = spawnSync("python3", ["-m", "py_compile", file], { encoding: "utf8" });
+  const compiled = spawnSync(process.env.PYTHON || (process.platform === "win32" ? "python" : "python3"), ["-m", "py_compile", file], { encoding: "utf8" });
   assert.equal(compiled.status, 0, compiled.stderr);
 
   const bundle = assembleArtifacts("เมืองอนาคต", "th", {}, undefined, undefined, "เมืองอนาคต");

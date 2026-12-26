@@ -75,6 +75,8 @@ function customChatUrl(baseUrl: string) {
   } else if (parsed.protocol !== "https:") {
     throw new Error("invalid_custom_url");
   }
+  if (parsed.search || parsed.hash) throw new Error("invalid_custom_url");
+  if (local && parsed.port === "11434" && parsed.pathname === "/") parsed.pathname = "/v1";
   const base = parsed.toString().replace(/\/$/, "");
   return base.endsWith("/chat/completions") ? base : `${base}/chat/completions`;
 }
@@ -109,8 +111,10 @@ async function callLocal(opts: {
     choices?: { message?: { content?: string } }[];
     usage?: { prompt_tokens?: number; completion_tokens?: number };
   }>(res);
+  const text = data.choices?.[0]?.message?.content?.trim();
+  if (!text) throw new Error("empty_local_response");
   return {
-    text: data.choices?.[0]?.message?.content || "",
+    text,
     tokensIn: data.usage?.prompt_tokens || 0,
     tokensOut: data.usage?.completion_tokens || 0,
   };

@@ -2,6 +2,7 @@ import type { MapEmitter, MapLight, MapPart, MapSpec, ThemeId } from "./types";
 
 export function detectTheme(prompt: string): ThemeId {
   const p = prompt.toLowerCase();
+  if (/lava|ลาวา|ดันเจี้ยน|dungeon/.test(p)) return "dungeon";
   if (
     /cyber|neon|นีออน|เมือง|รถ|vehicle|ไซเบอร์|sci-?fi|อนาคต|tycoon|rp\b/.test(p)
   ) {
@@ -60,7 +61,7 @@ function fantasyMap(title: string): MapSpec {
     part("spawn", "SpawnIsland", [0, 0, 0], [28, 3, 28], "#6fbf73", "Grass"),
     part("spawnPad", "SpawnPad", [0, 2, 0], [8, 0.6, 8], "#f4e7b2", "SmoothPlastic"),
     part("crystal", "SpawnCrystal", [0, 6, 0], [2.2, 6, 2.2], "#9b7bff", "Neon", {
-      shape: "cylinder",
+      shape: "ball",
       canCollide: false,
     }),
   ];
@@ -214,7 +215,7 @@ function dungeonMap(title: string): MapSpec {
     part("wallS", "WallSouth", [0, 8, 35], [90, 16, 2], "#3a2d28", "Slate"),
     part("wallW", "WallWest", [-45, 8, 0], [2, 16, 70], "#3a2d28", "Slate"),
     part("wallE", "WallEast", [45, 8, 0], [2, 16, 70], "#3a2d28", "Slate"),
-    part("lava", "LavaPool", [8, 0.4, 0], [28, 0.8, 18], "#ff5a1f", "Neon", { canCollide: false }),
+    part("lava", "LavaPool", [8, 1.05, 0], [28, 0.8, 18], "#ff5a1f", "Neon", { canCollide: false }),
     part("bridge", "BoneBridge", [8, 2.2, 0], [30, 0.8, 5], "#6b5344", "Wood"),
     part("boss", "BossDais", [30, 2, 0], [16, 2, 16], "#4a2a22", "Basalt"),
     part("core", "BossCore", [30, 6, 0], [3, 6, 3], "#ff7a32", "Neon", { shape: "ball", canCollide: false }),
@@ -223,7 +224,7 @@ function dungeonMap(title: string): MapSpec {
   for (let i = 0; i < 6; i += 1) {
     const x = -24 + (i % 3) * 16;
     const z = i < 3 ? -18 : 18;
-    parts.push(part(`pil${i}`, `Pillar_${i + 1}`, [x, 7, z], [3, 12, 3], "#4a3a32", "Slate", { shape: "cylinder" }));
+    parts.push(part(`pil${i}`, `Pillar_${i + 1}`, [x, 7, z], [3, 12, 3], "#4a3a32", "Slate", { shape: "block" }));
     parts.push(
       part(`torch${i}`, `Torch_${i + 1}`, [x, 12, z], [1, 1.4, 1], "#ff9a3c", "Neon", { canCollide: false }),
     );

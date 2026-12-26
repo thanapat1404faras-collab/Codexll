@@ -1,4 +1,4 @@
-import { NextRequest } from "next/server";
+import type { NextRequest } from "next/server";
 import { allowClientRequest, beginClientWork, endClientWork, postPinnedJson, readJsonLimited, sameOriginMutation } from "@/lib/netGuard";
 import {
   detectNovaLang,

@@ -65,8 +65,8 @@ export function buildRbxmx(map: MapSpec, scripts: LuauScript[], vfxScript: strin
           <string name="Name">Emitter</string>
           <float name="Rate">${emitter.rate}</float>
           <float name="LightEmission">${emitter.kind === "fog" ? 0.1 : 0.75}</float>
-          <NumberRange name="Lifetime"><min>1.1</min><max>2.3</max></NumberRange>
-          <NumberRange name="Speed"><min>${emitter.kind === "fog" ? 0.3 : 1.4}</min><max>${emitter.kind === "fog" ? 1 : 3.8}</max></NumberRange>
+          <NumberRange name="Lifetime">1.1 2.3</NumberRange>
+          <NumberRange name="Speed">${emitter.kind === "fog" ? 0.3 : 1.4} ${emitter.kind === "fog" ? 1 : 3.8}</NumberRange>
           ${colorSequence(emitter.color)}
         </Properties>
       </Item>
@@ -83,7 +83,7 @@ export function buildRbxmx(map: MapSpec, scripts: LuauScript[], vfxScript: strin
   }
 
   const fxRef = next();
-  children.push(scriptXml("AtmosphereFX", "Script", vfxScript, fxRef));
+  if (vfxScript.trim()) children.push(scriptXml("AtmosphereFX", "Script", vfxScript, fxRef));
   for (const script of scripts.filter((s) => s.name !== "AtmosphereFX")) {
     children.push(scriptXml(script.name, script.className, script.source, next()));
   }
@@ -102,6 +102,45 @@ export function buildRbxmx(map: MapSpec, scripts: LuauScript[], vfxScript: strin
   ${items.join("\n")}
 </roblox>
 `;
+}
+
+/** Standalone place. Never re-use an existing place or include generated code. */
+export function buildPlaceXml(map: MapSpec) {
+  const pad = map.parts.find(p => p.id === "spawnPad") ?? map.parts.find(p => p.id === "spawn");
+  if (!pad) throw new Error("missing_spawn");
+  const [x, y, z] = pad.position;
+  const minutes = Math.round((map.clockTime ?? 15) * 60);
+  const time = [Math.floor(minutes / 60) % 24, minutes % 60, 0]
+    .map(v => String(v).padStart(2, "0")).join(":");
+  const model = buildRbxmx(map, [], "");
+  const start = model.indexOf('<Item class="Model"');
+  return model.slice(0, start) + `<Item class="Workspace" referent="AFWorkspace">
+    <Properties><string name="Name">Workspace</string></Properties>
+    <Item class="SpawnLocation" referent="AFSpawn">
+      <Properties>
+        <string name="Name">WorldSpawn</string>
+        <bool name="Anchored">true</bool><bool name="Neutral">true</bool>
+        <bool name="Enabled">true</bool><bool name="CanCollide">false</bool>
+        <float name="Transparency">1</float>
+        ${size([4, 0.2, 4])}
+        ${cframe([x, y + pad.size[1] / 2 + 0.1, z])}
+      </Properties>
+    </Item>
+    ${model.slice(start, model.lastIndexOf("</roblox>"))}
+  </Item>
+  <Item class="Lighting" referent="AFLighting">
+    <Properties>
+      <string name="Name">Lighting</string>
+      <string name="TimeOfDay">${time}</string>
+      <float name="Brightness">2</float>
+      ${color3("Ambient", map.ambient)}
+      ${color3("FogColor", map.fog)}
+    </Properties>
+    <Item class="BloomEffect" referent="AFBloom">
+      <Properties><float name="Intensity">0.5</float><float name="Size">24</float></Properties>
+    </Item>
+  </Item>
+</roblox>`;
 }
 
 function partXml(part: MapPart, referent: string) {

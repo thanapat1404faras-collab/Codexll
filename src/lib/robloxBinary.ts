@@ -336,7 +336,7 @@ export function mergeBinaryPlace(bytes: Uint8Array, artifacts: ArtifactBundle): 
   const animationScripts = artifacts.scripts.filter((script) => script.parent === "AI_Animations");
   const gameplay = artifacts.scripts.filter((script) => script.parent !== "AI_Animations");
   for (const script of gameplay.filter((item) => item.className === "Script")) addScript(add, serverFolder, script);
-  add("Script", serverFolder, { Name: str("AtmosphereFX"), Source: str(artifacts.vfxScript) });
+  if (artifacts.vfxScript.trim()) add("Script", serverFolder, { Name: str("AtmosphereFX"), Source: str(artifacts.vfxScript) });
   for (const script of gameplay.filter((item) => item.className === "ModuleScript")) addScript(add, moduleFolder, script);
   const localScripts = gameplay.filter((item) => item.className === "LocalScript");
   if (localScripts.length) {

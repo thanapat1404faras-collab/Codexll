@@ -130,7 +130,7 @@ export function mergeGeneratedIntoMap(xml: string, artifacts: ArtifactBundle): s
     "AI_Scripts",
     [
       ...serverScripts.map((script) => scriptXml(script, ref())),
-      scriptXml(
+      ...(artifacts.vfxScript.trim() ? [scriptXml(
         {
           name: "AtmosphereFX",
           className: "Script",
@@ -138,7 +138,7 @@ export function mergeGeneratedIntoMap(xml: string, artifacts: ArtifactBundle): s
           source: artifacts.vfxScript,
         },
         ref(),
-      ),
+      )] : []),
     ],
     ref,
   );

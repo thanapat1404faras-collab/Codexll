@@ -1,4 +1,4 @@
-import { NextRequest } from "next/server";
+import type { NextRequest } from "next/server";
 import { allowClientRequest, beginClientWork, endClientWork, readJsonLimited, sameOriginMutation } from "@/lib/netGuard";
 import type { NovaSearchKeys } from "@/lib/novaSearch";
 import { runResearchDivision } from "@/lib/researchServer";

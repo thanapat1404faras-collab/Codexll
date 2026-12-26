@@ -332,6 +332,11 @@ img, canvas, svg { max-width: 100%; }
   background: transparent;
 }
 
+.world-studio-link {
+  max-width: none;
+  white-space: nowrap;
+}
+
 .icon-quiet {
   width: 32px;
   padding: 0;

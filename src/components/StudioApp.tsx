@@ -1324,6 +1324,9 @@ export default function StudioApp() {
             </button>
           ) : null}
           <DeviceBadge lang={lang} />
+          <a className="connect-pill world-studio-link" href="/Aetherforge.html">
+            {t(lang, "World Studio", "World Studio")}
+          </a>
           <button className="icon-quiet" type="button" onClick={openSettings} aria-label={t(lang, "ตั้งค่า", "Settings")}>
             ⚙
           </button>

@@ -14,6 +14,10 @@ Keep these divisions separate. Do not merge their state or navigation.
 
 Map parse and merge stay in the browser with `fzstd`. Do not move `.rbxl` / `.rbxlx` parsing onto the server, and do not import `node:fs`, `node:dns`, `node:zlib`, `Buffer`, or `rbx-dom` into client code.
 
+The 5-tab app stays at `/`. The portable World Studio is a separate page at `/Aetherforge.html` and `/world-studio`. Do not rewrite `/` to that page.
+
+`studio/bridge.mjs` is optional and offline-only for local `npm run link` and `tests/portable.test.mjs`. Do not import it from Next.js pages or API routes.
+
 ## Public-app security rules
 
 - The app must stay **Public**. Anyone with the link can open it. Do not add a login wall, owner passcode, or sign-in gate.

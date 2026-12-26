@@ -494,7 +494,7 @@ for _, item in ipairs(folder:GetDescendants()) do
 	end
 end
 
-print("TweenMover ready for ${map.name.replace(/"/g, "")}")
+print("TweenMover ready for ${safeName(map.name)}")
 `;
 }
 
