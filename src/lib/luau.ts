@@ -154,18 +154,18 @@ Lighting.Brightness = ${map.clockTime != null && (map.clockTime < 6 || map.clock
 Lighting.ClockTime = ${map.clockTime ?? (theme === "cyber" ? 0 : theme === "dungeon" ? 18.4 : 17.2)}
 
 local atmosphere = Lighting:FindFirstChildOfClass("Atmosphere") or Instance.new("Atmosphere")
-atmosphere.Density = ${density}
-atmosphere.Offset = 0.1
+atmosphere.Density = ${theme === "dungeon" ? Math.max(density, 0.42) : theme === "cyber" ? Math.max(density, 0.34) : density}
+atmosphere.Offset = ${theme === "cyber" ? 0.18 : 0.1}
 atmosphere.Color = Color3.fromRGB(${fog.join(", ")})
 atmosphere.Decay = Color3.fromRGB(${fog.join(", ")})
-atmosphere.Glare = ${theme === "cyber" ? 0.4 : 0.15}
-atmosphere.Haze = ${theme === "dungeon" ? 2.2 : 1.1}
+atmosphere.Glare = ${theme === "cyber" ? 0.55 : theme === "dungeon" ? 0.22 : 0.18}
+atmosphere.Haze = ${theme === "dungeon" ? 2.4 : theme === "cyber" ? 1.6 : 1.15}
 atmosphere.Parent = Lighting
 
 local bloom = Lighting:FindFirstChildOfClass("BloomEffect") or Instance.new("BloomEffect")
-bloom.Intensity = ${bloom}
-bloom.Size = 28
-bloom.Threshold = 0.85
+bloom.Intensity = ${theme === "cyber" ? Math.max(bloom, 1.15) : theme === "dungeon" ? Math.max(bloom, 0.95) : bloom}
+bloom.Size = ${theme === "cyber" ? 36 : 28}
+bloom.Threshold = ${theme === "dungeon" ? 0.72 : 0.85}
 bloom.Parent = Lighting
 
 local cc = Lighting:FindFirstChildOfClass("ColorCorrectionEffect") or Instance.new("ColorCorrectionEffect")

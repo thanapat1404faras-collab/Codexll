@@ -198,6 +198,7 @@ export async function getPinned(
   pinnedIp: string,
   signal: AbortSignal,
   maxBytes = 1_500_000,
+  extraHeaders: Record<string, string> = {},
 ) {
   if (isBlockedAddress(pinnedIp)) throw new Error("private_address_blocked");
   const url = new URL(target);
@@ -222,6 +223,7 @@ export async function getPinned(
           Host: url.host,
           Accept: "text/html,application/json,image/avif,image/webp,image/png,image/jpeg,*/*;q=0.5",
           "User-Agent": "studio-flow-reference",
+          ...extraHeaders,
         },
       },
       (res) => {

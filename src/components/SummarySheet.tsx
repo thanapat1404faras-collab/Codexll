@@ -1,6 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { deriveBuildTracker, type BuildClock } from "@/lib/buildTracker";
+import type { DualLaneLive } from "@/lib/dualEngine";
+import type { AiStatusPayload } from "@/lib/aiStatusShared";
+import AiStatusStrip from "./AiStatusStrip";
 import { t } from "@/lib/catalog";
 import { measureAppPing, readDeviceSnapshot, type DeviceSnapshot } from "@/lib/deviceStatus";
 import {
@@ -33,6 +37,15 @@ export default function SummarySheet({
   researchBusy,
   lastNovaAt,
   lastResearchAt,
+  buildClock,
+  buildRunning,
+  buildPaused,
+  buildEnabled,
+  hasArtifacts,
+  dualLanes,
+  aiStatus,
+  aiStatusBusy,
+  onRefreshAiStatus,
 }: {
   lang: Lang;
   statuses: Record<AgentId, NodeStatus>;
@@ -46,6 +59,15 @@ export default function SummarySheet({
   researchBusy?: boolean;
   lastNovaAt?: number;
   lastResearchAt?: number;
+  buildClock: BuildClock;
+  buildRunning?: boolean;
+  buildPaused?: boolean;
+  buildEnabled: Record<AgentId, boolean>;
+  hasArtifacts?: boolean;
+  dualLanes?: DualLaneLive;
+  aiStatus?: AiStatusPayload | null;
+  aiStatusBusy?: boolean;
+  onRefreshAiStatus?: () => void;
 }) {
   const [sheet, setSheet] = useState<SheetId>("roster");
   const [query, setQuery] = useState("");
@@ -55,6 +77,7 @@ export default function SummarySheet({
   const [device, setDevice] = useState<DeviceSnapshot | null>(null);
   const [updatedAt, setUpdatedAt] = useState(0);
   const [copied, setCopied] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
     let alive = true;
@@ -80,7 +103,24 @@ export default function SummarySheet({
 
   useEffect(() => {
     setUpdatedAt(Date.now());
-  }, [statuses, outputs, audit, timeline, ops, novaBusy, researchBusy]);
+  }, [statuses, outputs, audit, timeline, ops, novaBusy, researchBusy, buildClock, buildRunning]);
+
+  useEffect(() => {
+    if (!buildRunning || buildPaused) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [buildRunning, buildPaused]);
+
+  const buildView = deriveBuildTracker({
+    lang,
+    statuses,
+    enabled: buildEnabled,
+    running: Boolean(buildRunning),
+    paused: Boolean(buildPaused),
+    clock: buildClock,
+    hasArtifacts: Boolean(hasArtifacts),
+    now,
+  });
 
   const roster = useMemo(
     () =>
@@ -185,6 +225,32 @@ export default function SummarySheet({
           </small>
         </div>
       </header>
+
+      <AiStatusStrip
+        lang={lang}
+        status={aiStatus ?? null}
+        busy={aiStatusBusy}
+        onRefresh={() => onRefreshAiStatus?.()}
+      />
+
+      <aside className="sheet-build-sync" aria-live="polite">
+        <b>{t(lang, "สถานะแผนกสร้างเกม", "Game Forge status")}</b>
+        <span>{buildView.stepLabel} · {buildView.percent}%</span>
+        <span>{buildView.stages.find((stage) => stage.status === "active" || stage.status === "stopped")?.title || buildView.headline}</span>
+        <span>{buildView.activeAgentName}</span>
+        <span>{buildView.action}</span>
+        <span>
+          {t(lang, "โหมดประสิทธิภาพสูงสุด", "Max-Performance")} · Grok: {dualLanes?.grokAction || "—"} · Codex (gpt-6.3-astra): {dualLanes?.codexAction || "—"}
+        </span>
+        <span>
+          {t(lang, "ใช้ไปแล้ว", "Elapsed")} {buildView.elapsedLabel}
+          {buildView.phase === "done"
+            ? ` · ${t(lang, "เวลารวม", "Total")} ${buildView.totalLabel}`
+            : buildView.phase === "stopped"
+              ? ` · ${t(lang, "หยุดการสร้างแล้ว", "Stopped")}`
+              : ` · ${buildView.etaLabel}`}
+        </span>
+      </aside>
 
       <div className="summary-toolbar">
         <div className="summary-sheets">

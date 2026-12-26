@@ -1,4 +1,4 @@
-import { auditBundle } from "./audit";
+import { preMergeValidate } from "./audit";
 import { AGENT_META, keyForProvider, routeModel, SYSTEM_PROMPTS } from "./catalog";
 import { buildAnimationScripts, buildScripts, commandBarInstaller, modelBuilderScript, vfxSource } from "./luau";
 import { buildMap, detectTheme, themeTitle } from "./maps";
@@ -277,7 +277,26 @@ export function assembleArtifacts(
   const blenderScript = buildBlenderScript({ mapName: String(title), models: blenderModels });
   const blenderBat = buildBlenderBat(String(title));
   const placeholders = blenderPlaceholders(blenderModels);
-  const qa = auditBundle(map, scripts);
+  const qa = preMergeValidate({
+    title: String(title),
+    prompt,
+    theme,
+    blueprint: outputs.director?.json ?? {},
+    design: outputs.artist?.json ?? {},
+    layout: outputs.planner?.json ?? {},
+    map,
+    modelNotes: "",
+    modelScript,
+    blenderScript,
+    blenderBat,
+    blenderModels,
+    blenderPlaceholders: placeholders,
+    vfxScript: vfx,
+    scripts,
+    qa: { ok: true, issues: [], partCount: map.parts.length, scriptCount: scripts.length },
+    rbxmx: "",
+    commandBar: "",
+  });
   const rbxmx = buildRbxmx(map, scripts, vfx, placeholders);
   const commandBar = commandBarInstaller(map, scripts, vfx, placeholders);
   return {

@@ -108,6 +108,10 @@ function fantasyMap(title: string): MapSpec {
       canCollide: false,
       transparency: 0.25,
     }),
+    part("garden", "GardenIsle", [18, 2, 22], [14, 2, 14], "#5aa36a", "Grass"),
+    part("lookout", "LookoutDeck", [70, 12, -18], [12, 1.2, 12], "#8fb7ff", "SmoothPlastic"),
+    part("cave", "CaveMouth", [-18, 3, -16], [10, 6, 4], "#6d7a88", "Slate"),
+    part("shrine", "SkyShrine", [108, 16, 16], [6, 4, 6], "#c9b6ff", "Neon", { canCollide: false }),
   );
 
   const lights: MapLight[] = [
@@ -126,6 +130,7 @@ function fantasyMap(title: string): MapSpec {
     theme: "fantasy",
     ambient: "#8ea0d8",
     fog: "#1a1630",
+    clockTime: 17.2,
     parts,
     lights,
     emitters,
@@ -176,6 +181,10 @@ function cyberMap(title: string): MapSpec {
   parts.push(
     part("ramp", "HighwayRamp", [60, 4, 0], [18, 1, 10], "#3a4458", "Concrete"),
     part("finish", "GaragePad", [68, 1.5, -18], [14, 0.6, 14], "#ffe08a", "Neon"),
+    part("alley", "NeonAlley", [-8, 1.2, 22], [18, 0.4, 8], "#243044", "Concrete"),
+    part("roof", "RooftopDeck", [22, 28, 27], [10, 0.8, 10], "#3d4a63", "Metal"),
+    part("depot", "SupplyDepot", [48, 2, -8], [12, 4, 10], "#31415c", "Metal"),
+    part("billboard", "SkyBillboard", [8, 22, -26], [14, 6, 0.6], "#3de0ff", "Neon", { canCollide: false }),
   );
 
   return {
@@ -183,6 +192,7 @@ function cyberMap(title: string): MapSpec {
     theme: "cyber",
     ambient: "#6d7ea8",
     fog: "#0b1220",
+    clockTime: 0,
     parts,
     lights: [
       { name: "StreetA", position: [-20, 8, 0], color: "#3de0ff", brightness: 2.4, range: 26 },
@@ -219,11 +229,19 @@ function dungeonMap(title: string): MapSpec {
     );
   }
 
+  parts.push(
+    part("crypt", "SideCrypt", [-28, 2, 22], [12, 4, 10], "#3a2d28", "Slate"),
+    part("armory", "ArmoryNook", [22, 2, -22], [10, 4, 8], "#4a3a32", "Basalt"),
+    part("exit", "ExitGate", [40, 4, 0], [2, 8, 10], "#c9844a", "Slate"),
+    part("brazier", "BossBrazier", [30, 3.4, 8], [2, 2.4, 2], "#ff7a32", "Neon", { canCollide: false }),
+  );
+
   return {
     name: title || "EmberBossDungeon",
     theme: "dungeon",
     ambient: "#3a2218",
     fog: "#140c0a",
+    clockTime: 18.4,
     parts,
     lights: [
       { name: "LavaGlow", position: [8, 4, 0], color: "#ff6a2a", brightness: 4, range: 32 },

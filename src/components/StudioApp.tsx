@@ -10,6 +10,8 @@ import EnterpriseOrgChart from "./EnterpriseOrgChart";
 import LocalAppsZone from "./LocalAppsZone";
 import PcTelemetryHud from "./PcTelemetryHud";
 import ResearchDivision from "./ResearchDivision";
+import AiStatusStrip from "./AiStatusStrip";
+import BuildTracker from "./BuildTracker";
 import SummarySheet from "./SummarySheet";
 import ZeroErrorLog from "./ZeroErrorLog";
 import {
@@ -45,7 +47,32 @@ import {
   saveZeroErrorLog,
   type ZeroErrorEntry,
 } from "@/lib/zeroError";
+import {
+  emptyBuildClock,
+  finishBuildClock,
+  markStageProgress,
+  markStageStart,
+  pauseBuildClock,
+  resumeBuildClock,
+  startBuildClock,
+  startMergeClock,
+  stopBuildClock,
+  type BuildClock,
+} from "@/lib/buildTracker";
+import {
+  DUAL_STAGES,
+  emptyDualLaneLive,
+  laneAction,
+  laneBudget,
+  MAX_PERFORMANCE_TOKEN_FLOOR,
+  maxPerformanceMode,
+  resolveLaneProvider,
+  companionSystemPrompt,
+  demoCompanionJson,
+  type DualLaneLive,
+} from "@/lib/dualEngine";
 import type { OpsEvent } from "@/lib/summarySheet";
+import type { AiStatusPayload } from "@/lib/aiStatusShared";
 import { ASTRA_LABEL, isQuotaError, QuotaError, quotaPauseText } from "@/lib/quota";
 import {
   createEvolutionState,
@@ -63,6 +90,7 @@ import {
   autonomousSystemPrompt,
   consultSystemPrompt,
   expandBrief,
+  isAbortError,
   runWithWatchdog,
   stricterSystemPrompt,
   validateAgentOutput,
@@ -126,6 +154,11 @@ export default function StudioApp() {
   const [selected, setSelected] = useState<AgentId | null>("director");
   const [running, setRunning] = useState(false);
   const [paused, setPaused] = useState(false);
+  const [buildClock, setBuildClock] = useState<BuildClock>(emptyBuildClock);
+  const buildClockRef = useRef<BuildClock>(emptyBuildClock());
+  const [dualLanes, setDualLanes] = useState<DualLaneLive>(emptyDualLaneLive);
+  const [aiStatus, setAiStatus] = useState<AiStatusPayload | null>(null);
+  const [aiStatusBusy, setAiStatusBusy] = useState(false);
   const [waitingGate, setWaitingGate] = useState<string | null>(null);
   const [artifacts, setArtifacts] = useState<ArtifactBundle | null>(null);
   const [uploadedMap, setUploadedMap] = useState<LinkedMap | null>(null);
@@ -175,6 +208,9 @@ export default function StudioApp() {
   const lastMapIdeaRef = useRef("");
   const pausedRef = useRef(false);
   const stopRef = useRef(false);
+  const runningRef = useRef(false);
+  const runIdRef = useRef(0);
+  const runAbortRef = useRef<AbortController | null>(null);
   const gateRef = useRef<(() => void) | null>(null);
   const quotaCheckpointRef = useRef<{
     prompt: string;
@@ -213,6 +249,26 @@ export default function StudioApp() {
   useEffect(() => {
     applyUiTheme(settings.uiTheme);
   }, [settings.uiTheme]);
+
+  async function refreshAiStatus() {
+    setAiStatusBusy(true);
+    try {
+      const res = await fetch("/api/ai-status", { cache: "no-store" });
+      const data = (await res.json()) as AiStatusPayload & { error?: string };
+      if (!res.ok || !data.grok || !data.codex) return;
+      setAiStatus(data);
+    } catch {
+      /* keep the last honest status */
+    } finally {
+      setAiStatusBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    void refreshAiStatus();
+    const timer = window.setInterval(() => void refreshAiStatus(), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     if (!settingsOpen) return;
@@ -285,6 +341,11 @@ export default function StudioApp() {
     setOps((prev) => [{ ...event, id: `${Date.now()}-${Math.random()}`, at: Date.now() }, ...prev].slice(0, 80));
   }
 
+  function patchBuildClock(next: BuildClock) {
+    buildClockRef.current = next;
+    setBuildClock(next);
+  }
+
   function recordAudit(entries: ZeroErrorEntry[]) {
     if (!entries.length) return;
     setAuditLog((prev) => {
@@ -331,7 +392,7 @@ export default function StudioApp() {
 
   async function waitIfPaused() {
     while (pausedRef.current && !stopRef.current) {
-      await sleep(120);
+      await sleep(120, runAbortRef.current?.signal);
     }
   }
 
@@ -347,53 +408,27 @@ export default function StudioApp() {
   }
 
   async function runWorkflow(promptOverride?: string, resume = false) {
+    if (runningRef.current) return;
+    if (!resume && quotaCheckpointRef.current) return;
     const checkpoint = resume ? quotaCheckpointRef.current : null;
     const rawBrief = (promptOverride ?? prompt).trim();
     let activeReference = checkpoint?.reference ?? reference;
     const activeFocus = normalizeReferenceFocus(checkpoint?.referenceFocus ?? refFocusText, checkpoint ? [] : refFocusChips);
     let buildName = (checkpoint?.mapName || mapName).trim();
-    if (!resume && (refUrl.trim() || refImages.length)) {
-      try {
-        const pulled = await prepareReference();
-        if (pulled) {
-          activeReference = pulled.blueprint;
-          if (!buildName) {
-            buildName = deriveMapName({ title: pulled.title, blueprint: pulled.blueprint, prompt: rawBrief });
-            setMapName(buildName);
-          }
-        } else if (!buildName && !rawBrief) {
-          return;
-        }
-      } catch (err) {
-        if (isQuotaError(err) && settings.pauseOnQuota) {
-          const retryAfter = err instanceof QuotaError ? err.retryAfter : null;
-          const studio = keyForProvider(settings, "openai") ? "codex" : "grok";
-          setQuotaPause({ agent: "director", studio, retryAfter, until: retryAfter != null ? Date.now() + retryAfter * 1000 : null });
-          pushEvent({
-            kind: "error",
-            text: quotaPauseText(studio, lang),
-          });
-          return;
-        }
-        setRefNote(referenceFailNote(err, lang));
-      }
-    }
-    if (!buildName && activeReference) {
-      buildName = deriveMapName({ title: refTitle, blueprint: activeReference, prompt: rawBrief });
-      setMapName(buildName);
-    }
-    const brief = expandBrief(buildName, rawBrief, lang, referencePromptLine(activeReference, activeFocus));
-    const jobPrompt = resume
-      ? (checkpoint?.prompt ?? "").trim()
-      : brief
-        ? `${brief} · กฎที่เรียนรู้: ${evolutionPromptLine(evolutionRef.current)}`
-        : "";
-    if (!jobPrompt || running) return;
-    if (!resume && quotaCheckpointRef.current) return;
+    if (!resume && !rawBrief && !buildName && !refUrl.trim() && !refImages.length) return;
+
+    const runId = ++runIdRef.current;
+    runAbortRef.current?.abort();
+    const abort = new AbortController();
+    runAbortRef.current = abort;
+    const signal = abort.signal;
+    const alive = () => runId === runIdRef.current && !stopRef.current && !signal.aborted;
+
     if (promptOverride && !resume) setPrompt(promptOverride);
     stopRef.current = false;
     pausedRef.current = false;
     setPaused(false);
+    runningRef.current = true;
     setRunning(true);
     setQuotaPause(null);
     if (!resume) {
@@ -404,24 +439,17 @@ export default function StudioApp() {
       setStatuses({ ...IDLE });
       setUsage(emptyUsage());
       setTimeline([]);
+      setDualLanes(emptyDualLaneLive());
+      patchBuildClock(startBuildClock());
       pushEvent({ kind: "info", text: t(lang, "เริ่มเวิร์กโฟลว์สตูดิโอ", "Studio workflow started") });
     } else {
+      patchBuildClock(resumeBuildClock(buildClockRef.current));
       pushEvent({ kind: "info", text: t(lang, "ทำต่อหลังโควตารีเซ็ต", "Resuming after quota reset") });
     }
 
     const nextOutputs: Partial<Record<AgentId, AgentOutput>> = { ...(checkpoint?.outputs ?? {}) };
-    if (resume) {
-      setOutputs({ ...nextOutputs });
-      setStatuses((prev) => {
-        const next = { ...prev };
-        for (const id of AGENT_ORDER) {
-          if (nextOutputs[id]) next[id] = "done";
-        }
-        return next;
-      });
-    }
     let handoff: Record<string, unknown> = checkpoint?.handoff ?? {
-      prompt: jobPrompt.slice(0, 240),
+      prompt: rawBrief.slice(0, 240),
       mapName: buildName || null,
       reference: activeReference,
       referenceFocus: activeFocus.label,
@@ -435,18 +463,126 @@ export default function StudioApp() {
     let model3dNote = checkpoint?.model3dNote ?? "";
     let quotaHit = false;
     const startIndex = checkpoint?.startIndex ?? 0;
+    let jobPrompt = resume ? (checkpoint?.prompt ?? "").trim() : "";
 
     try {
-      for (const [index, agent] of AGENT_ORDER.entries()) {
-        if (index < startIndex) continue;
-        if (stopRef.current) break;
-        await waitIfPaused();
-        if (stopRef.current) break;
+      if (!resume && (refUrl.trim() || refImages.length)) {
+        try {
+          const pulled = await prepareReference(signal);
+          if (!alive()) return;
+          if (pulled) {
+            activeReference = pulled.blueprint;
+            if (!buildName) {
+              buildName = deriveMapName({ title: pulled.title, blueprint: pulled.blueprint, prompt: rawBrief });
+              setMapName(buildName);
+            }
+          } else if (!buildName && !rawBrief) {
+            return;
+          }
+        } catch (err) {
+          if (!alive() || isAbortError(err)) return;
+          if (isQuotaError(err) && settings.pauseOnQuota) {
+            const retryAfter = err instanceof QuotaError ? err.retryAfter : null;
+            const studio = keyForProvider(settings, "openai") ? "codex" : "grok";
+            setQuotaPause({ agent: "director", studio, retryAfter, until: retryAfter != null ? Date.now() + retryAfter * 1000 : null });
+            pushEvent({
+              kind: "error",
+              text: quotaPauseText(studio, lang),
+            });
+            quotaHit = true;
+            return;
+          }
+          setRefNote(referenceFailNote(err, lang));
+        }
+      }
+      if (!alive()) return;
+      if (!buildName && activeReference) {
+        buildName = deriveMapName({ title: refTitle, blueprint: activeReference, prompt: rawBrief });
+        setMapName(buildName);
+      }
+      const brief = expandBrief(buildName, rawBrief, lang, referencePromptLine(activeReference, activeFocus));
+      jobPrompt = resume
+        ? (checkpoint?.prompt ?? "").trim()
+        : brief
+          ? `${brief} · กฎที่เรียนรู้: ${evolutionPromptLine(evolutionRef.current)}`
+          : "";
+      if (!jobPrompt) return;
+      if (resume) {
+        setOutputs({ ...nextOutputs });
+        setStatuses((prev) => {
+          const next = { ...prev };
+          for (const id of AGENT_ORDER) {
+            if (nextOutputs[id]) next[id] = "done";
+          }
+          return next;
+        });
+      }
+      handoff = checkpoint?.handoff ?? {
+        prompt: jobPrompt.slice(0, 240),
+        mapName: buildName || null,
+        reference: activeReference,
+        referenceFocus: activeFocus.label,
+        existingMap: uploadedMap?.summary ?? null,
+      };
 
+      const forgeMode = maxPerformanceMode();
+      const tokenBudget = Math.max(settings.tokenBudget, MAX_PERFORMANCE_TOKEN_FLOOR);
+      const forgeSettings = { ...settings, tokenMode: forgeMode };
+      let halt: "stop" | "quota" | "fail" | null = null;
+
+      const pauseForQuota = (agent: AgentId, err: unknown, studio: "grok" | "codex") => {
+        const retryAfter = err && typeof err === "object" && "retryAfter" in err && typeof err.retryAfter === "number" ? err.retryAfter : null;
+        quotaCheckpointRef.current = {
+          prompt: jobPrompt,
+          startIndex: AGENT_ORDER.indexOf(agent),
+          outputs: { ...nextOutputs },
+          handoff,
+          tokensIn,
+          tokensOut,
+          tokensSaved,
+          cost,
+          model3dUrl,
+          model3dNote,
+          mapName: buildName,
+          reference: activeReference,
+          referenceFocus: activeFocus.label,
+        };
+        setStatuses((s) => ({ ...s, [agent]: "waiting" }));
+        setQuotaPause({
+          agent,
+          studio,
+          retryAfter,
+          until: retryAfter != null ? Date.now() + retryAfter * 1000 : null,
+        });
+        pushEvent({
+          agent,
+          kind: "error",
+          text: quotaPauseText(studio, lang),
+        });
+        quotaHit = true;
+        halt = "quota";
+        abort.abort();
+      };
+
+      const runForgeAgent = async (agent: AgentId) => {
+        const index = AGENT_ORDER.indexOf(agent);
+        if (index < startIndex || nextOutputs[agent] || halt) return;
+        if (!alive()) {
+          halt = "stop";
+          return;
+        }
+        await waitIfPaused();
+        if (!alive() || halt) {
+          halt = halt ?? "stop";
+          return;
+        }
         if (agent === "planner") await waitForGate("G0", agent);
         if (agent === "builder") await waitForGate("G1", agent);
         if (agent === "hunter") await waitForGate("G2", agent);
-
+        if (!alive() || halt) {
+          halt = halt ?? "stop";
+          return;
+        }
         if (!settings.enabled[agent]) {
           setStatuses((s) => ({ ...s, [agent]: "skipped" }));
           pushEvent({
@@ -454,31 +590,38 @@ export default function StudioApp() {
             kind: "info",
             text: t(lang, `${AGENT_META[agent].titleTh} ถูกปิดเพื่อประหยัด Token`, `${AGENT_META[agent].titleEn} skipped to save tokens`),
           });
-          continue;
+          return;
         }
 
-        const projected = tokensIn + tokensOut + AGENT_META[agent].budget[settings.tokenMode];
-        if (projected > settings.tokenBudget && agent !== "packager") {
+        const projected = tokensIn + tokensOut + AGENT_META[agent].budget[forgeMode];
+        if (projected > tokenBudget && agent !== "packager") {
           setStatuses((s) => ({ ...s, [agent]: "error" }));
-          const msg = t(lang, `ชนงบ Token ที่ ${settings.tokenBudget}`, `Hit token budget of ${settings.tokenBudget}`);
+          const msg = t(lang, `ชนงบ Token ที่ ${tokenBudget}`, `Hit token budget of ${tokenBudget}`);
           setErrors((e) => [...e, msg]);
           pushEvent({ agent, kind: "error", text: msg });
-          break;
+          halt = "fail";
+          return;
         }
 
         handoff = { ...handoff, evolution: evolutionHandoff(evolutionRef.current, agent) };
         setStatuses((s) => ({ ...s, [agent]: "running" }));
         setSelected(agent);
+        patchBuildClock(markStageStart(buildClockRef.current, agent));
         pushEvent({
           agent,
           kind: "info",
           text: t(lang, `${AGENT_META[agent].titleTh} เริ่มทำงาน`, `${AGENT_META[agent].titleEn} started`),
         });
+        recordOps({
+          division: "สร้างเกม",
+          action: `${AGENT_META[agent].titleTh} · ${lang === "th" ? "กำลังทำ" : "In progress"}`,
+          result: AGENT_META[agent].doingTh,
+        });
 
         const rolePrompt = `${jobPrompt} · ${evolutionPromptLine(evolutionRef.current, agent)}`;
-        const cfg = resolveProvider(settings, agent);
+        const cfg = resolveProvider(forgeSettings, agent);
         const cacheKey = hashKey(
-          compactJson({ agent, prompt: rolePrompt, mode: settings.tokenMode, provider: cfg.provider, model: cfg.model, handoff }),
+          compactJson({ agent, prompt: rolePrompt, mode: forgeMode, provider: cfg.provider, model: cfg.model, handoff }),
         );
 
         let output: AgentOutput | null = null;
@@ -496,11 +639,23 @@ export default function StudioApp() {
           };
           if (validateAgentOutput(agent, cachedOutput, { reference: activeReference }).ok) {
             output = cachedOutput;
-            tokensSaved += AGENT_META[agent].budget[settings.tokenMode];
+            tokensSaved += AGENT_META[agent].budget[forgeMode];
           }
         }
         if (!output && cfg.provider === "demo") {
-          await sleep(agent === "packager" ? 420 : 700);
+          try {
+            await sleep(agent === "packager" ? 420 : 700, signal);
+          } catch (err) {
+            if (isAbortError(err) || !alive()) {
+              halt = halt ?? "stop";
+              return;
+            }
+            throw err;
+          }
+          if (!alive() || halt) {
+            halt = halt ?? "stop";
+            return;
+          }
           output = demoOutput(agent, rolePrompt, lang, handoff);
         }
         if (!output) {
@@ -510,8 +665,9 @@ export default function StudioApp() {
               cfg,
               prompt: rolePrompt,
               handoff,
-              mode: settings.tokenMode,
+              mode: forgeMode,
               lang,
+              signal,
               reference: activeReference,
               peers: {
                 reference: activeReference,
@@ -533,37 +689,13 @@ export default function StudioApp() {
               },
             });
           } catch (err) {
+            if (!alive() || isAbortError(err)) {
+              halt = halt ?? "stop";
+              return;
+            }
             if (isQuotaError(err) && settings.pauseOnQuota) {
-              const retryAfter = "retryAfter" in err && typeof err.retryAfter === "number" ? err.retryAfter : null;
-              quotaCheckpointRef.current = {
-                prompt: jobPrompt,
-                startIndex: index,
-                outputs: { ...nextOutputs },
-                handoff,
-                tokensIn,
-                tokensOut,
-                tokensSaved,
-                cost,
-                model3dUrl,
-                model3dNote,
-                mapName: buildName,
-                reference: activeReference,
-                referenceFocus: activeFocus.label,
-              };
-              setStatuses((s) => ({ ...s, [agent]: "waiting" }));
-              setQuotaPause({
-                agent,
-                studio: AGENT_META[agent].studio,
-                retryAfter,
-                until: retryAfter != null ? Date.now() + retryAfter * 1000 : null,
-              });
-              pushEvent({
-                agent,
-                kind: "error",
-                text: quotaPauseText(AGENT_META[agent].studio, lang),
-              });
-              quotaHit = true;
-              break;
+              pauseForQuota(agent, err, AGENT_META[agent].studio);
+              return;
             }
             const msg = err instanceof Error ? err.message : "live_failed";
             replaceForgeAgent(agent, msg);
@@ -572,14 +704,18 @@ export default function StudioApp() {
             if (AGENT_META[agent].critical) {
               pushEvent({ agent, kind: "error", text: msg });
               quotaHit = true;
-              break;
+              halt = "fail";
+              return;
             }
             output = demoOutput(agent, rolePrompt, lang, handoff);
             output.summary = `${output.summary} · ${t(lang, "ไม่ใช้โควต้า · งานเสริม", "No quota · supporting task")}`;
           }
         }
 
-        if (!output) break;
+        if (!output || !alive() || halt) {
+          halt = halt ?? "stop";
+          return;
+        }
         const watched = validateAgentOutput(agent, output, { reference: activeReference });
         if (!watched.ok) {
           const msg = t(lang, `ผลลัพธ์ของ ${AGENT_META[agent].titleTh} ไม่ผ่านการตรวจสอบ`, `${AGENT_META[agent].titleEn} output failed validation`);
@@ -589,7 +725,8 @@ export default function StudioApp() {
           pushEvent({ agent, kind: "error", text: `${msg} · ${watched.reasons.join(" · ")}` });
           rememberEvolution(evolveAfterBuild(evolutionRef.current, { [agent]: { output, valid: false } }));
           quotaHit = true;
-          break;
+          halt = "fail";
+          return;
         }
 
         if (settings.cacheEnabled && !output.cached) {
@@ -604,14 +741,26 @@ export default function StudioApp() {
 
         nextOutputs[agent] = output;
         setOutputs({ ...nextOutputs });
-        handoff = { ...output.json, from: agent, mapName: buildName || null, reference: activeReference, referenceFocus: activeFocus.label, existingMap: uploadedMap?.summary ?? null };
+        handoff = { ...handoff, ...output.json, from: agent, mapName: buildName || null, reference: activeReference, referenceFocus: activeFocus.label, existingMap: uploadedMap?.summary ?? null };
         setStatuses((s) => ({ ...s, [agent]: "done" }));
+        patchBuildClock(
+          markStageProgress(
+            buildClockRef.current,
+            Object.fromEntries(
+              AGENT_ORDER.map((id) => [
+                id,
+                nextOutputs[id] || id === agent ? "done" : settings.enabled[id] ? "idle" : "skipped",
+              ]),
+            ) as Record<AgentId, NodeStatus>,
+            settings.enabled,
+          ),
+        );
         setUsage({
           tokensIn,
           tokensOut,
           tokensSaved,
           costUsd: cost,
-          contextPct: Math.min(96, 12 + Math.round(((tokensIn + tokensOut) / Math.max(settings.tokenBudget, 1)) * 80)),
+          contextPct: Math.min(96, 12 + Math.round(((tokensIn + tokensOut) / Math.max(tokenBudget, 1)) * 80)),
         });
         pushEvent({
           agent,
@@ -629,11 +778,19 @@ export default function StudioApp() {
           const key = vendor === "tripo" ? settings.tripoKey : settings.meshyKey;
           if (vendor && key) {
             try {
-              model3dUrl = await call3d({ vendor, apiKey: key, prompt: jobPrompt.slice(0, 200) });
+              model3dUrl = await call3d({ vendor, apiKey: key, prompt: jobPrompt.slice(0, 200), signal });
+              if (!alive()) {
+                halt = "stop";
+                return;
+              }
               model3dNote = model3dUrl
                 ? t(lang, `ได้โมเดลจาก ${vendor}`, `Received a model from ${vendor}`)
                 : t(lang, `${vendor} ยังประมวลผลไม่เสร็จ ใช้ procedural แทน`, `${vendor} is still processing; using procedural fallback`);
             } catch (err) {
+              if (!alive() || isAbortError(err)) {
+                halt = "stop";
+                return;
+              }
               model3dNote = t(
                 lang,
                 `3D AI ไม่สำเร็จ ใช้ตัวสร้างพาร์ตฟรีแทน (${err instanceof Error ? err.message : "error"})`,
@@ -648,14 +805,109 @@ export default function StudioApp() {
             );
           }
         }
+      };
+
+      const runCompanion = async (stage: (typeof DUAL_STAGES)[number], lane: "grok" | "codex") => {
+        if (halt || !alive()) return;
+        const cfg = resolveLaneProvider(settings, lane);
+        try {
+          if (cfg.provider === "demo") {
+            await sleep(520, signal);
+          } else {
+            const result = await callModel({
+              config: cfg,
+              system: companionSystemPrompt(stage, lane),
+              user: compactJson({ stage: stage.id, prompt: jobPrompt.slice(0, 800), handoff, mapName: buildName }),
+              maxTokens: laneBudget(lane),
+              signal,
+            });
+            tokensIn += result.tokensIn;
+            tokensOut += result.tokensOut;
+            const json = parseModelJson(result.text);
+            handoff = {
+              ...handoff,
+              dual: {
+                ...((handoff.dual as Record<string, unknown>) || {}),
+                [stage.id]: {
+                  ...(((handoff.dual as Record<string, Record<string, unknown>>) || {})[stage.id] || {}),
+                  [lane]: json,
+                },
+              },
+            };
+          }
+          if (cfg.provider === "demo") {
+            handoff = {
+              ...handoff,
+              dual: {
+                ...((handoff.dual as Record<string, unknown>) || {}),
+                [stage.id]: {
+                  ...(((handoff.dual as Record<string, Record<string, unknown>>) || {})[stage.id] || {}),
+                  [lane]: demoCompanionJson(stage, lane, buildName || "Map"),
+                },
+              },
+            };
+          }
+        } catch (err) {
+          if (!alive() || isAbortError(err)) {
+            halt = halt ?? "stop";
+            return;
+          }
+          if (isQuotaError(err) && settings.pauseOnQuota) {
+            pauseForQuota(lane === "grok" ? "director" : "scripter", err, lane);
+          }
+        }
+      };
+
+      const runLane = async (stage: (typeof DUAL_STAGES)[number], lane: "grok" | "codex", agents: AgentId[]) => {
+        setDualLanes((prev) => ({
+          ...prev,
+          grokBusy: lane === "grok" ? true : prev.grokBusy,
+          codexBusy: lane === "codex" ? true : prev.codexBusy,
+          grokAction: lane === "grok" ? laneAction(stage, "grok", lang) : prev.grokAction,
+          codexAction: lane === "codex" ? laneAction(stage, "codex", lang) : prev.codexAction,
+          grokModel: resolveLaneProvider(settings, "grok").model,
+          codexModel: resolveLaneProvider(settings, "codex").model,
+        }));
+        for (const agent of agents) {
+          await runForgeAgent(agent);
+          if (halt || !alive()) break;
+        }
+        if (!agents.length && !halt && alive()) await runCompanion(stage, lane);
+        setDualLanes((prev) => ({
+          ...prev,
+          grokBusy: lane === "grok" ? false : prev.grokBusy,
+          codexBusy: lane === "codex" ? false : prev.codexBusy,
+        }));
+      };
+
+      for (const stage of DUAL_STAGES) {
+        if (halt || !alive()) break;
+        await waitIfPaused();
+        if (halt || !alive()) break;
+        const stageAgents = [...stage.grok, ...stage.codex];
+        if (stageAgents.length && stageAgents.every((id) => nextOutputs[id] || settings.enabled[id] === false || AGENT_ORDER.indexOf(id) < startIndex)) {
+          continue;
+        }
+        pushEvent({
+          kind: "info",
+          text: t(lang, `โหมดประสิทธิภาพสูงสุด · Grok และ Codex ทำงานคู่ขนานขั้น ${stage.id}`, `Max-performance · Grok and Codex running in parallel on ${stage.id}`),
+        });
+        await Promise.all([runLane(stage, "grok", stage.grok), runLane(stage, "codex", stage.codex)]);
       }
 
-      if (!stopRef.current && !quotaHit) {
+      if (alive() && !quotaHit) {
         const bundle = assembleArtifacts(jobPrompt, lang, nextOutputs, model3dUrl, model3dNote, buildName, activeReference, activeFocus);
         if (!settings.enabled.hunter) {
           bundle.qa.issues.push(t(lang, "ข้ามการหาบัคตามที่ปิดโหนด", "Bug hunting was skipped"));
         }
         setArtifacts(bundle);
+        if (!bundle.qa.ok) {
+          setErrors((e) => [...e, ...bundle.qa.issues.slice(0, 6)]);
+          pushEvent({
+            kind: "error",
+            text: t(lang, "ตรวจก่อนรวมไฟล์ไม่ผ่าน จึงยังไม่เขียนทับไฟล์แมพ", "Pre-merge QA failed, so the map file was not overwritten"),
+          });
+        }
         const finished = AGENT_ORDER.every((id) => !settings.enabled[id] || nextOutputs[id]);
         if (finished) {
           rememberEvolution(
@@ -672,13 +924,16 @@ export default function StudioApp() {
             ),
           );
         }
-        if (uploadedMap && sourceFileRef.current) {
+        if (uploadedMap && sourceFileRef.current && bundle.qa.ok) {
           try {
+            patchBuildClock(startMergeClock(buildClockRef.current));
             const saved = await mergeLinkedMap(sourceFileRef.current, bundle, buildName);
+            if (!alive()) return;
             setMergedFile(saved);
             if (saved.note) setUploadNote(saved.note);
-            if (autoSave && fileHandleRef.current) {
+            if (autoSave && fileHandleRef.current && alive()) {
               await writeLinkedFile(fileHandleRef.current, saved.bytes);
+              if (!alive()) return;
               setToast(
                 t(
                   lang,
@@ -688,24 +943,49 @@ export default function StudioApp() {
               );
             }
           } catch (err) {
+            if (!alive() || isAbortError(err)) return;
             const msg = err instanceof Error ? err.message : "merge_failed";
             setErrors((e) => [...e, msg]);
             setMergedFile(null);
           }
+        } else if (!bundle.qa.ok) {
+          setMergedFile(null);
         } else {
           setMergedFile(null);
         }
+        if (!alive()) return;
         pushEvent({
-          kind: "export",
-          text: uploadedMap
-            ? t(lang, "รวมงาน AI เข้าไฟล์แมพแล้ว พร้อมดาวน์โหลด", "Merged the AI work into the map file. Ready to download.")
-            : t(lang, "พร้อมส่งออกไฟล์แมพใหม่", "Ready to export the new map file"),
+          kind: bundle.qa.ok ? "export" : "error",
+          text: !bundle.qa.ok
+            ? t(lang, "ตรวจก่อนรวมไฟล์ไม่ผ่าน ไฟล์แมพที่โหลดไว้ยังไม่ถูกเขียนทับ", "Pre-merge QA failed. The loaded map file was left unchanged.")
+            : uploadedMap
+              ? t(lang, "รวมงาน AI เข้าไฟล์แมพแล้ว พร้อมดาวน์โหลด", "Merged the AI work into the map file. Ready to download.")
+              : t(lang, "พร้อมส่งออกไฟล์แมพใหม่", "Ready to export the new map file"),
         });
       }
     } finally {
-      setRunning(false);
-      setPaused(false);
-      pausedRef.current = false;
+      if (runId === runIdRef.current) {
+        if (stopRef.current) {
+          if (!buildClockRef.current.stopped) patchBuildClock(stopBuildClock(buildClockRef.current));
+        } else if (quotaHit) {
+          patchBuildClock(pauseBuildClock(buildClockRef.current));
+        } else {
+          patchBuildClock(
+            finishBuildClock(
+              buildClockRef.current,
+              Object.fromEntries(
+                AGENT_ORDER.map((id) => [id, nextOutputs[id] ? "done" : settings.enabled[id] ? "idle" : "skipped"]),
+              ) as Record<AgentId, NodeStatus>,
+              settings.enabled,
+            ),
+          );
+        }
+        runningRef.current = false;
+        setRunning(false);
+        setPaused(false);
+        pausedRef.current = false;
+        setDualLanes((prev) => ({ ...prev, grokBusy: false, codexBusy: false }));
+      }
     }
   }
 
@@ -713,15 +993,39 @@ export default function StudioApp() {
     const next = !pausedRef.current;
     pausedRef.current = next;
     setPaused(next);
+    patchBuildClock(next ? pauseBuildClock(buildClockRef.current) : resumeBuildClock(buildClockRef.current));
   }
 
   function stopRun() {
+    if (!runningRef.current) return;
     stopRef.current = true;
+    runIdRef.current += 1;
+    runAbortRef.current?.abort();
     pausedRef.current = false;
     gateRef.current?.();
+    gateRef.current = null;
     quotaCheckpointRef.current = null;
     setQuotaPause(null);
+    setWaitingGate(null);
+    setPaused(false);
+    patchBuildClock(stopBuildClock(buildClockRef.current));
+    setStatuses((prev) => {
+      const next = { ...prev };
+      for (const id of AGENT_ORDER) {
+        if (next[id] === "running" || next[id] === "waiting") next[id] = "idle";
+      }
+      return next;
+    });
+    runningRef.current = false;
     setRunning(false);
+    setDualLanes((prev) => ({ ...prev, grokBusy: false, codexBusy: false }));
+    pushEvent({ kind: "info", text: t(lang, "หยุดการสร้างแล้ว", "Build stopped") });
+    recordOps({
+      division: "สร้างเกม",
+      action: t(lang, "หยุดการสร้าง", "Stop Build"),
+      result: t(lang, "หยุดการสร้างแล้ว · ไฟล์แมพที่โหลดไว้ยังอยู่ครบ", "Build stopped · loaded map file unchanged"),
+    });
+    setToast(t(lang, "หยุดการสร้างแล้ว กดสร้างแมพเพื่อเริ่มใหม่ได้", "Build stopped. You can start a new build."));
   }
 
   function resumeAfterQuota() {
@@ -746,6 +1050,7 @@ export default function StudioApp() {
       setArtifacts(null);
       setOutputs({});
       setStatuses({ ...IDLE });
+      patchBuildClock(emptyBuildClock());
       setSelected("director");
       setTimeline([]);
       setErrors([]);
@@ -898,11 +1203,11 @@ export default function StudioApp() {
   }
 
   function startMapBuild() {
-    if ((!prompt.trim() && !mapName.trim() && !refUrl.trim() && !refImages.length) || quotaPause || refBusy) return;
+    if ((!prompt.trim() && !mapName.trim() && !refUrl.trim() && !refImages.length) || quotaPause || refBusy || runningRef.current) return;
     void runWorkflow();
   }
 
-  async function prepareReference() {
+  async function prepareReference(signal?: AbortSignal) {
     setRefBusy(true);
     setRefNote("");
     try {
@@ -915,6 +1220,7 @@ export default function StudioApp() {
         model: openaiKey ? settings.astraModel || "gpt-6.3-astra" : grokKey ? routeModel("artist", settings.tokenMode, "grok") : undefined,
         apiKey: openaiKey || grokKey || undefined,
         referenceFocus: normalizeReferenceFocus(refFocusText, refFocusChips).label,
+        signal,
       });
       setReference(pulled.blueprint);
       setRefTitle(pulled.title);
@@ -923,6 +1229,7 @@ export default function StudioApp() {
       if (!mapName.trim()) setMapName(deriveMapName({ title: pulled.title, blueprint: pulled.blueprint, prompt }));
       return pulled;
     } catch (err) {
+      if (isAbortError(err)) throw err;
       if (isQuotaError(err)) {
         setRefNote(quotaPauseText(keyForProvider(settings, "openai") ? "codex" : "grok", lang));
         throw err;
@@ -1121,6 +1428,10 @@ export default function StudioApp() {
         </div>
       ) : null}
 
+      {zone === "map" ? (
+        <AiStatusStrip lang={lang} status={aiStatus} busy={aiStatusBusy} onRefresh={() => void refreshAiStatus()} />
+      ) : null}
+
       <main className={`workspace-grid map-workspace${zone === "map" ? "" : " is-hidden"}`}>
         <section className="zone zone-builder">
           <div className="nova-scroll">
@@ -1306,14 +1617,32 @@ export default function StudioApp() {
                 </button>
               ))}
             </div>
-            <button className="primary-export build-map" type="button" onClick={startMapBuild} disabled={(!prompt.trim() && !mapName.trim() && !refUrl.trim() && !refImages.length) || running || refBusy}>
-              {t(lang, "สร้างแมพ", "Build map")}
-            </button>
+            <div className="build-actions">
+              <button className="primary-export build-map" type="button" onClick={startMapBuild} disabled={(!prompt.trim() && !mapName.trim() && !refUrl.trim() && !refImages.length) || running || refBusy}>
+                {t(lang, "สร้างแมพ", "Build map")}
+              </button>
+              {running ? (
+                <button className="stop-build" type="button" onClick={stopRun}>
+                  {t(lang, "🛑 หยุดการสร้าง (Stop Build)", "🛑 Stop Build")}
+                </button>
+              ) : null}
+            </div>
           </div>
           </div>
         </section>
 
         <section className="zone zone-pipeline" aria-label={t(lang, "ทีม AI", "AI team")}>
+          <BuildTracker
+            lang={lang}
+            statuses={statuses}
+            enabled={settings.enabled}
+            running={running}
+            paused={paused}
+            clock={buildClock}
+            hasArtifacts={Boolean(artifacts)}
+            dualLanes={dualLanes}
+            onStop={stopRun}
+          />
           <div className="forge-units">
             <p className="nova-kicker">{t(lang, "GAME FORGE DIVISION", "GAME FORGE DIVISION")}</p>
             <h3>{t(lang, "หน่วยผลิตเกมเฉพาะทาง", "Specialized game-dev units")}</h3>
@@ -1540,6 +1869,15 @@ export default function StudioApp() {
           researchBusy={researchBusy}
           lastNovaAt={lastNovaAt}
           lastResearchAt={lastResearchAt}
+          buildClock={buildClock}
+          buildRunning={running}
+          buildPaused={paused}
+          buildEnabled={settings.enabled}
+          hasArtifacts={Boolean(artifacts)}
+          dualLanes={dualLanes}
+          aiStatus={aiStatus}
+          aiStatusBusy={aiStatusBusy}
+          onRefreshAiStatus={() => void refreshAiStatus()}
         />
       </section>
 
@@ -1749,6 +2087,7 @@ async function runWatchedLive(opts: {
   lang: Lang;
   reference: ReferenceBlueprint | null;
   peers: Record<string, unknown>;
+  signal?: AbortSignal;
   onRecover: (mode: "consult" | "replace", reasons: string[]) => void;
 }): Promise<AgentOutput> {
   let lastReasons: string[] = [];
@@ -1770,8 +2109,9 @@ async function runWatchedLive(opts: {
             : base;
       const handoff = mode === "original" ? opts.handoff : { ...opts.handoff, peers: opts.peers, recovery: mode };
       return withTimeout(
-        runLive(opts.agent, opts.cfg, opts.prompt, handoff, opts.mode, system, opts.lang),
+        runLive(opts.agent, opts.cfg, opts.prompt, handoff, opts.mode, system, opts.lang, opts.signal),
         50000,
+        opts.signal,
       );
     },
   });
@@ -1785,6 +2125,7 @@ async function runLive(
   mode: TokenMode,
   system: string,
   lang: Lang,
+  signal?: AbortSignal,
 ): Promise<AgentOutput> {
   const user = agentUserPayload(agent, prompt, handoff, mode);
   const result = await callModel({
@@ -1792,6 +2133,7 @@ async function runLive(
     system,
     user,
     maxTokens: AGENT_META[agent].budget[mode],
+    signal,
   });
   const json = parseModelJson(result.text);
   return {
@@ -1804,16 +2146,30 @@ async function runLive(
   };
 }
 
-function withTimeout<T>(promise: Promise<T>, ms: number) {
+function withTimeout<T>(promise: Promise<T>, ms: number, signal?: AbortSignal) {
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("role_timeout")), ms);
+    if (signal?.aborted) {
+      reject(abortError());
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      reject(new Error("role_timeout"));
+    }, ms);
+    function onAbort() {
+      clearTimeout(timer);
+      reject(abortError());
+    }
+    signal?.addEventListener("abort", onAbort, { once: true });
     promise.then(
       (value) => {
         clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
         resolve(value);
       },
       (err) => {
         clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
         reject(err);
       },
     );
@@ -2138,8 +2494,28 @@ function referenceFailNote(err: unknown, lang: Lang) {
   return t(lang, "วิเคราะห์ภาพหรือลิงก์ไม่สำเร็จ ลองอีกครั้ง", "Could not analyze the image or link. Try again.");
 }
 
-function sleep(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function abortError() {
+  const err = new Error("build_stopped");
+  err.name = "AbortError";
+  return err;
+}
+
+function sleep(ms: number, signal?: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(abortError());
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    function onAbort() {
+      clearTimeout(timer);
+      reject(abortError());
+    }
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 function safeDownloadName(value: string) {

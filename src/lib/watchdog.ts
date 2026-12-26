@@ -46,8 +46,15 @@ export function looksLikeRefusal(text: string) {
   return REFUSAL.test(text);
 }
 
+export function isAbortError(error: unknown) {
+  if (!error || typeof error !== "object") return false;
+  const name = "name" in error ? String(error.name) : "";
+  const message = error instanceof Error ? error.message : "";
+  return name === "AbortError" || message === "build_stopped";
+}
+
 export function shouldReplaceRole(error: unknown, validation?: WatchResult) {
-  if (error && isQuotaError(error)) return false;
+  if (error && (isQuotaError(error) || isAbortError(error))) return false;
   if (error) return true;
   return Boolean(validation && !validation.ok);
 }
@@ -112,7 +119,7 @@ export async function runWithWatchdog<T extends Pick<AgentOutput, "summary" | "j
       lastError = new Error(check.reasons.join("; ") || "invalid_output");
       if (!shouldReplaceRole(null, check) || attempt === MAX_REPLACEMENTS) break;
     } catch (err) {
-      if (isQuotaError(err)) throw err;
+      if (isQuotaError(err) || isAbortError(err)) throw err;
       lastError = err;
       lastReasons = [err instanceof Error ? err.message : "live_failed"];
       if (!shouldReplaceRole(err) || attempt === MAX_REPLACEMENTS) break;

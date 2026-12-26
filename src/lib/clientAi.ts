@@ -8,6 +8,7 @@ export async function callModel(opts: {
   system: string;
   user: string;
   maxTokens: number;
+  signal?: AbortSignal;
 }): Promise<{ text: string; tokensIn: number; tokensOut: number }> {
   const { config } = opts;
   if (config.provider === "custom") {
@@ -17,6 +18,7 @@ export async function callModel(opts: {
   const res = await fetch("/api/ai", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
+    signal: opts.signal,
     body: JSON.stringify({
       provider: config.provider,
       model: config.model,
@@ -51,11 +53,13 @@ export async function call3d(opts: {
   vendor: "meshy" | "tripo";
   apiKey: string;
   prompt: string;
+  signal?: AbortSignal;
 }): Promise<string> {
   const res = await fetch("/api/threed", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(opts),
+    signal: opts.signal,
+    body: JSON.stringify({ vendor: opts.vendor, apiKey: opts.apiKey, prompt: opts.prompt }),
   });
   const data = await readJson<{ modelUrl?: string; error?: string; detail?: string }>(res);
   if (!res.ok) throw new Error(data.detail || data.error || "3d_failed");
@@ -80,6 +84,7 @@ async function callLocal(opts: {
   system: string;
   user: string;
   maxTokens: number;
+  signal?: AbortSignal;
 }) {
   const url = customChatUrl(opts.config.baseUrl);
   const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -87,6 +92,7 @@ async function callLocal(opts: {
   const res = await fetch(url, {
     method: "POST",
     headers,
+    signal: opts.signal,
     body: JSON.stringify({
       model: opts.config.model,
       temperature: 0.3,

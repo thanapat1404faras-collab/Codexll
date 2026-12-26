@@ -35,6 +35,7 @@ export async function pullReference(opts: {
   model?: string;
   apiKey?: string;
   referenceFocus?: string;
+  signal?: AbortSignal;
 }) {
   const localLooks = [];
   for (const image of opts.images.slice(0, 3)) {
@@ -51,6 +52,7 @@ export async function pullReference(opts: {
   const res = await fetch("/api/analyze-reference", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
+    signal: opts.signal,
     body: JSON.stringify({
       url: opts.url || undefined,
       images: opts.images.slice(0, 3),

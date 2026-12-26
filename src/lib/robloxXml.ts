@@ -139,8 +139,12 @@ export function mergeGeneratedIntoMap(xml: string, artifacts: ArtifactBundle): s
         },
         ref(),
       ),
-      ...localScripts.map((script) => scriptXml(script, ref())),
     ],
+    ref,
+  );
+  const localFolder = folderXml(
+    "StarterPlayerScripts",
+    localScripts.map((script) => scriptXml(script, ref())),
     ref,
   );
   const moduleFolder = folderXml(
@@ -165,10 +169,11 @@ export function mergeGeneratedIntoMap(xml: string, artifacts: ArtifactBundle): s
     next = insertIntoService(next, "Lighting", lightingBits);
     next = insertIntoService(next, "ServerScriptService", serverFolder);
     next = insertIntoService(next, "ReplicatedStorage", moduleFolder);
+    next = insertIntoStarterPlayerScripts(next, localFolder);
     return next;
   }
 
-  return insertIntoFirstItem(xml, mapFolder + vfxFolder + animationFolder + blenderFolder + lightingBits + serverFolder + moduleFolder);
+  return insertIntoFirstItem(xml, mapFolder + vfxFolder + animationFolder + blenderFolder + lightingBits + serverFolder + moduleFolder + localFolder);
 }
 
 type ItemNode = {
@@ -433,18 +438,33 @@ function emitterXml(emitter: MapSpec["emitters"][number], ref: () => string) {
 }
 
 function lightingXml(artifacts: ArtifactBundle, ref: () => string, includeSky: boolean) {
+  const theme = artifacts.theme;
+  const density = theme === "dungeon" ? 0.42 : theme === "cyber" ? 0.34 : 0.28;
+  const bloom = theme === "cyber" ? 1.15 : theme === "dungeon" ? 0.95 : 0.8;
   const sky = includeSky
     ? `<Item class="Sky" referent="${ref()}">
     <Properties><string name="Name">AI_Sky</string></Properties>
   </Item>`
     : "";
   return `<Item class="Atmosphere" referent="${ref()}">
-    <Properties><string name="Name">AI_Atmosphere</string><float name="Density">0.28</float></Properties>
+    <Properties><string name="Name">AI_Atmosphere</string><float name="Density">${density}</float><float name="Haze">${theme === "dungeon" ? 2.4 : 1.2}</float></Properties>
   </Item>
   <Item class="BloomEffect" referent="${ref()}">
-    <Properties><string name="Name">AI_Bloom</string><float name="Intensity">0.8</float></Properties>
+    <Properties><string name="Name">AI_Bloom</string><float name="Intensity">${bloom}</float><float name="Size">${theme === "cyber" ? 36 : 28}</float><float name="Threshold">0.82</float></Properties>
   </Item>
   ${sky}`;
+}
+
+function insertIntoStarterPlayerScripts(xml: string, addition: string) {
+  const starter = findTopLevelItem(xml, "StarterPlayer");
+  if (!starter) {
+    const service = `<Item class="StarterPlayer" referent="AI_StarterPlayer">
+      <Properties><string name="Name">StarterPlayer</string></Properties>
+      ${addition}
+    </Item>`;
+    return xml.replace(/<\/roblox>\s*$/i, `${service}\n</roblox>`);
+  }
+  return xml.slice(0, starter.closeIndex) + addition + xml.slice(starter.closeIndex);
 }
 
 function scriptXml(script: LuauScript, referent: string) {

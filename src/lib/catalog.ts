@@ -379,7 +379,7 @@ export function routeModel(
     return "gpt-6.3-astra";
   }
   if (provider === "grok") {
-    if (mode === "quality") return "grok-3";
+    if (mode === "quality") return "grok-4.7";
     if (mode === "balanced") return heavy ? "grok-3" : "grok-3-mini";
     return "grok-3-mini";
   }

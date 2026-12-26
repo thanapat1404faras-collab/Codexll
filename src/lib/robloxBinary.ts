@@ -313,8 +313,18 @@ export function mergeBinaryPlace(bytes: Uint8Array, artifacts: ArtifactBundle): 
   for (const part of artifacts.blenderPlaceholders ?? []) addPart(add, blenderFolder, part);
 
   const lightingParent = lighting?.referent ?? rootParent;
-  add("Atmosphere", lightingParent, { Name: str("AI_Atmosphere"), Density: float(0.28) });
-  add("BloomEffect", lightingParent, { Name: str("AI_Bloom"), Intensity: float(0.8) });
+  const theme = artifacts.theme;
+  add("Atmosphere", lightingParent, {
+    Name: str("AI_Atmosphere"),
+    Density: float(theme === "dungeon" ? 0.42 : theme === "cyber" ? 0.34 : 0.28),
+    Haze: float(theme === "dungeon" ? 2.4 : 1.2),
+  });
+  add("BloomEffect", lightingParent, {
+    Name: str("AI_Bloom"),
+    Intensity: float(theme === "cyber" ? 1.15 : theme === "dungeon" ? 0.95 : 0.8),
+    Size: float(theme === "cyber" ? 36 : 28),
+    Threshold: float(0.82),
+  });
   if (!parsed.instances.some((inst) => inst.className === "Sky")) {
     add("Sky", lightingParent, { Name: str("AI_Sky") });
   }
@@ -325,9 +335,17 @@ export function mergeBinaryPlace(bytes: Uint8Array, artifacts: ArtifactBundle): 
   const moduleFolder = add("Folder", moduleParent, { Name: str("AI_Scripts") });
   const animationScripts = artifacts.scripts.filter((script) => script.parent === "AI_Animations");
   const gameplay = artifacts.scripts.filter((script) => script.parent !== "AI_Animations");
-  for (const script of gameplay.filter((item) => item.className !== "ModuleScript")) addScript(add, serverFolder, script);
+  for (const script of gameplay.filter((item) => item.className === "Script")) addScript(add, serverFolder, script);
   add("Script", serverFolder, { Name: str("AtmosphereFX"), Source: str(artifacts.vfxScript) });
   for (const script of gameplay.filter((item) => item.className === "ModuleScript")) addScript(add, moduleFolder, script);
+  const localScripts = gameplay.filter((item) => item.className === "LocalScript");
+  if (localScripts.length) {
+    const starter = parsed.instances.find((inst) => inst.className === "StarterPlayer");
+    const starterParent = starter?.referent ?? add("StarterPlayer", -1, { Name: str("StarterPlayer") });
+    const starterScripts = parsed.instances.find((inst) => inst.className === "StarterPlayerScripts" && inst.parent === starterParent);
+    const localParent = starterScripts?.referent ?? add("StarterPlayerScripts", starterParent, { Name: str("StarterPlayerScripts") });
+    for (const script of localScripts) addScript(add, localParent, script);
+  }
   for (const script of animationScripts) addScript(add, animationFolder, script);
 
   let nextClassId = parsed.instances.reduce((max, inst) => Math.max(max, inst.classId), -1) + 1;

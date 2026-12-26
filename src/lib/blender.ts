@@ -38,6 +38,7 @@ export function designHeroModels(
     model(hero, "cube", "readable hero silhouette", [6, 10, 6], [-16, 5, 18], palette[0], 0.42, 0.08, palette[0]),
     model(props[1] || "Landmark", "cylinder", "tall landmark", [4, 12, 4], [0, 6, 18], palette[1] || palette[0], 0.35, 0.18, palette[1] || palette[0]),
     model(props[2] || "AccentProp", "sphere", "compact accent prop", [3, 3, 3], [16, 1.5, 18], palette[2] || palette[0], 0.28, 0.55, "#000000"),
+    model(props[3] || "ZoneBeacon", "cylinder", "multi-zone wayfinding beacon", [2.4, 8, 2.4], [28, 4, -16], palette[1] || palette[0], 0.22, 0.35, palette[0]),
   ];
   return models.map((item, index) => ({ ...item, name: asciiName(item.name, `Model_${index + 1}`) }));
 }
@@ -63,7 +64,8 @@ export function buildBlenderScript(opts: {
 }) {
   const collection = opts.mapName.trim() || "StudioFlowMap";
   const payload = JSON.stringify(opts.models);
-  return `import json
+  return `# Blender 5.3 hero asset manifest
+import json
 import os
 
 import bmesh

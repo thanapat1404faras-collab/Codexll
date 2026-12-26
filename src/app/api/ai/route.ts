@@ -26,7 +26,7 @@ type Body = {
 
 export async function POST(req: NextRequest) {
   if (!sameOriginMutation(req)) return privateJson({ error: "forbidden" }, 403);
-  if (!allowClientRequest(req, "ai", 20)) {
+  if (!allowClientRequest(req, "ai", 40)) {
     return privateJson({ error: "rate_limited" }, 429);
   }
   if (!beginClientWork(req, "ai", 2)) {
